@@ -74,11 +74,11 @@ input=c=>{
  enableAudio();key.add(c);
  if(c==='KeyB'){leaderAction(c);return}
  if(c==='KeyE'||c==='KeyV'){toast('Вместо личного отряда с тобой играют друзья · N вызвать резерв');return}
- if(/^Digit[1-5]$/.test(c)||['KeyQ','KeyR','KeyJ','KeyK','KeyF','Space','KeyN','KeyY','KeyH','Home'].includes(c))queue(c);
+ if(/^Digit[1-9]$/.test(c)||['KeyQ','KeyR','KeyJ','KeyK','KeyF','Space','KeyN','KeyY','KeyH','Home'].includes(c))queue(c);
  transmit()
 };
 attack=alt=>{queue(alt?'KeyK':'KeyJ');transmit()};
-equip=i=>{queue('Digit'+((i+5)%5+1));transmit()};
+equip=i=>{queue('Digit'+((i+gear.length)%gear.length+1));transmit()};
 resetGame=()=>queue('Home');
 travel=i=>{queue('travel/'+i);panel('')};
 takeModel=()=>{queue('car/'+picked);panel('')};
@@ -177,6 +177,10 @@ function updatePeople(s){
   net.people.delete(id)
  }
 }
+function releaseMate(o){
+ if(o.weapon){o.weapon.removeFromParent();o.weapon=null}
+ releaseFighter(o)
+}
 function updateMates(s){
  const seen=new Set();
  for(const p of s.players)if(p.id!==s.id){
@@ -186,12 +190,12 @@ function updateMates(s){
    const label=document.createElement('div');label.className='lanName';$('hud').append(label);
    o={label};net.mates.set(p.id,o)
   }
-  if(o.actor&&(o.actor.crew!==s.team||o.actor.skin!==p.skin))releaseFighter(o);
+  if(o.actor&&(o.actor.crew!==s.team||o.actor.skin!==p.skin))releaseMate(o);
   if(!o.actor)o.actor=recruit(crews[s.team],p.skin);
   o.data=p;target(o,p.x,p.z,p.angle);
   o.label.textContent='Игрок '+p.id+' · '+Math.ceil(p.hp)+' ♥'
  }
- for(const [id,o] of net.mates)if(!seen.has(id)){releaseFighter(o);o.label.remove();net.mates.delete(id)}
+ for(const [id,o] of net.mates)if(!seen.has(id)){releaseMate(o);o.label.remove();net.mates.delete(id)}
 }
 const lanStructures=[...new Set([...grid.values()].flat().filter(b=>b.kind))];
 function fromMatch(m){return m?{...m,sector:sectors[m.sector],units:[]}:null}
@@ -220,17 +224,20 @@ socket.onmessage=e=>{
  if(change&&drive){current.x=p.x;current.z=p.z;current.angle=current.ta}
  const newSlot=combat.slot!==p.slot;
  Object.assign(combat,s.status,{hp:p.hp,y:p.y,respawn:p.dead,slot:p.slot});
- for(let i=0;i<3;i++)[gear[i+2].rounds,gear[i+2].stock]=s.ammo[i];
+ for(let i=0;i<s.ammo.length;i++)[gear[i+2].rounds,gear[i+2].stock]=s.ammo[i];
  if(newSlot&&armed()&&pitch>.135)pitch=.065;
  if(change||newSlot||old.seat!==p.seat){
   for(const a of props)if(a)a.visible=false;
   tips();
   if(p.seat>0)$('tips').innerHTML='<span><kbd>ПКМ</kbd>Прицел</span><span><kbd>ЛКМ</kbd>Огонь</span><span><kbd>F</kbd>Выйти</span>'
  }
+ if(s.pits&&(s.pits.length!==craters.length||s.pits.some(([x,z],i)=>x!==craters[i].x||z!==craters[i].z)))updateCraters(s.pits);
  while(net.ruins<s.ruins.length){
   const [id,x,y,z,a,b,c]=s.ruins[net.ruins++];breakStructure(lanStructures[id],V(x,y,z),V(a,b,c),Infinity)
  }
  if(!menu){
+  for(const xyz of s.blasts||[])blastVisual(V(...xyz));
+  for(const [x,y,z,a,b,c] of s.trails||[])grenadeTrail(V(x,y,z),V(a,b,c));
   for(const sound of s.sounds)effect(sound);
   let volley=false;
   for(const [x,y,z,a,b,c,impact,shooter] of s.lines)if(hypot(x-p.x,z-p.z)<120){
@@ -252,8 +259,14 @@ function renderMates(f){
   if(p.seat>=0||hypot(o.x-mx,o.z-mz)>230){a.root.visible=false;o.label.hidden=true;continue}
   const dead=p.dead?2.66-p.dead:0;
   Object.assign(o,{phase:p.phase,dead,hurt:0});poseFighter(o,p.walk);
-  a.marker.visible=false;a.rifle.visible=p.slot>=2&&!dead;
-  if(!a.rifle.visible)a.walk(p.phase,p.walk?.8:0);
+  a.marker.visible=a.rifle.visible=false;
+  if(o.weapon&&o.slot!==p.slot){o.weapon.removeFromParent();o.weapon=null}
+  if(!o.weapon&&p.slot>=2){
+   o.slot=p.slot;o.weapon=props[p.slot].clone();
+   o.weapon.position.set(.13,1.31,-.39);a.root.add(o.weapon)
+  }
+  if(o.weapon){o.weapon.visible=!dead;o.weapon.rotation.set(.036-p.pitch,0,0)}
+  else a.walk(p.phase,p.walk?.8:0);
   a.root.position.y+=p.y;
   const pos=V(o.x,2.26+p.y,o.z).project(camera);
   o.label.hidden=pos.z>1||pos.z<0||abs(pos.x)>1||abs(pos.y)>1||hypot(o.x-mx,o.z-mz)>85;

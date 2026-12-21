@@ -124,12 +124,17 @@ const finishes={
  asphaltTex:photo('textures/asphalt_02.jpg'),turf:photo('textures/grass_ground.jpg'),weeds:photo('textures/leafy_grass.jpg'),
  gravel:photo('textures/grass_path_2.jpg'),renderTex:photo('textures/grey_plaster.jpg'),brick:photo('textures/brick_wall_005.jpg'),grit:noise
 };
+// Only terrain tiles cut away the asphalt, markings and ground under a blast.
+const maxCraters=16,roadCuts={value:Array.from({length:maxCraters},()=>new T.Vector2())},cutCount={value:0};
 solid.onBeforeCompile=shader=>{
+ shader.uniforms.cuts=roadCuts;shader.uniforms.cutCount=cutCount;
  for(const [k,value] of Object.entries(finishes))shader.uniforms[k]={value};
  shader.uniforms.seconds=daylight;
  const vary='varying vec3 site; varying vec3 faceDir; varying float finishID;\n';
  shader.vertexShader='attribute float kind; '+vary+shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\n site=position; faceDir=normal; finishID=kind;');
  shader.fragmentShader=vary+`
+ uniform vec2 cuts[${maxCraters}];
+ uniform int cutCount;
  uniform float seconds;
  uniform sampler2D asphaltTex,turf,weeds,gravel,renderTex,brick,grit;
  float grain(vec2 p){return texture2D(grit,p).r-.81;}
@@ -137,6 +142,13 @@ solid.onBeforeCompile=shader=>{
  `+shader.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
  float k=floor(finishID+.5);
  vec2 p=site.xz;
+ if(cutCount>0 && site.y<.10 && site.y>-.06 && k!=11.){
+   for(int i=0;i<${maxCraters};i++){
+     if(i>=cutCount)break;
+     vec2 d=p-cuts[i];
+     if(dot(d,d)<3.24)discard;
+   }
+ }
  vec3 eyeRay=normalize(cameraPosition-site);
  if(k>0. && k<6.){
    if(k==1.){
@@ -2012,6 +2024,7 @@ function trafficStep(dt){
    desired=min(desired,max(0,gap*1.14))
   }
   desired=min(desired,carLimit(v));
+  if(roadDip(v.x,v.z)>0)desired=min(desired,3.8);
   if(range<140)desired=pedestrianBrake(v,u,w,desired);
   if(v.caution>0){v.caution-=dt;desired=min(desired,3.8)}
   let old=v.speed;
@@ -2049,7 +2062,7 @@ function trafficStep(dt){
 function drawFleet(x,z){
  for(let v of fleet){
   let d=hypot(v.x-x,v.z-z);
-  if(coop?!coop.near(v,150):d>(quality?212:137)){if(v.visual)v.visual.visible=false;continue}
+  if((coop?!coop.near(v,150):d>(quality?212:137))&&!inOptics(v,x,z)){if(v.visual)v.visual.visible=false;continue}
   if(!v.visual){
    v.visual=vehicleMesh(v.model);scene.add(v.visual)
   }
@@ -2270,14 +2283,14 @@ function pedestrians(dt,x,z){
   const w=residents[i];
   if(w.motion){tumble(w,dt);if(w.motion&&!w.dead)nearbyPeople.push(w);continue}
   if(w.dead){if(fallen(w,dt,x,z))residents.splice(i,1);continue}
-  if(coop?!coop.near(w,range):abs(w.x-x)>range||abs(w.z-z)>range||hypot(w.x-x,w.z-z)>range){
+  if((coop?!coop.near(w,range):abs(w.x-x)>range||abs(w.z-z)>range||hypot(w.x-x,w.z-z)>range)&&!inOptics(w,x,z)){
    releaseActor(w);if(w.passenger)residents.splice(i,1);continue
   }
   nearbyPeople.push(w)
  }
  nearbyPeople.sort((a,b)=>hypot(a.x-x,a.z-z)-hypot(b.x-x,b.z-z));
  if(coop)coop.capNearby(nearbyPeople,campaign.war?8:38,releaseActor);
- else for(let w of nearbyPeople.splice(campaign.war?8:quality?38:22))releaseActor(w);
+ else keepInSight(nearbyPeople,campaign.war?8:quality?38:22,x,z,releaseActor);
  for(let w of nearbyPeople){
   if(!w.actor)bindActor(w);
   if(!w.motion)animateResident(w,dt,x,z)
@@ -2312,14 +2325,38 @@ let gear=[
  {name:'Кулаки',hint:'Рука / нога',icon:'M12 30V17Q12 11 18 12L19 22L20 9Q23 6 27 9L28 21L29 7Q33 5 36 8L37 21L38 10Q44 8 45 13L45 24L39 26L37 32L42 28L48 25Q54 28 49 34L40 42H21Z'},
  {name:'Бейсбольная бита',hint:'Взмах / сильный удар',icon:'M6 38L11 43L14 40L13 38L29 26Q34 24 55 12Q61 8 55 3Q52 0 49 3L26 22L10 35L8 34Z'},
  {name:'ТТ',hint:'Тульский Токарев',icon:'M8 11H57V20H37L35 28H23L20 41H7L13 22L8 20ZM25 21L24 25H32L33 21Z',capacity:8,reserve:80,delay:.29,load:1.28,damage:47,reach:82},
- {name:'АК-47',hint:'Автомат',icon:'M2 19L16 16L19 12H38L40 15H54L55 10H57V16H63V19H46L43 22H34L40 33L33 36L27 23H24L22 33H16L18 22L2 29Z',capacity:30,reserve:180,delay:.108,load:1.96,damage:33,reach:98},
- {name:'Дробовик',hint:'Помповый',icon:'M2 24L17 17H23V13H61V17H50V23H34L32 20H26L23 25H18L10 32L3 34ZM20 21V23H23L24 21Z',capacity:6,reserve:36,delay:.83,load:2.26,damage:25,reach:42}
+ {name:'АК-47',automatic:true,hint:'Автомат',icon:'M2 19L16 16L19 12H38L40 15H54L55 10H57V16H63V19H46L43 22H34L40 33L33 36L27 23H24L22 33H16L18 22L2 29Z',capacity:30,reserve:180,delay:.108,load:1.96,damage:33,reach:98},
+ {name:'Дробовик',hint:'Помповый',icon:'M2 24L17 17H23V13H61V17H50V23H34L32 20H26L23 25H18L10 32L3 34ZM20 21V23H23L24 21Z',capacity:6,reserve:36,delay:.83,load:2.26,damage:25,reach:42},
+ {name:'Снайперская',hint:'ПКМ · Оптика 5×',scope:true,tip:1.13,icon:'M1 22L17 17H22V14H17V9H22V11H33V9H39V15H33V13H30V17H41V19H60V17H64V22H41V24H33V30H27V24H24L21 33H16L17 24L2 31Z',capacity:5,reserve:25,delay:1.22,load:2.55,damage:215,reach:240},
+ {name:'Револьвер',hint:'Одиночный огонь',tip:.37,icon:'M9 14L6 8L14 12H20V9H32V12H53L57 8H59V20H37L35 25H30L27 31H18L16 41H3L10 25L6 21ZM20 25L19 28H26L27 25ZM18 14V21H21V14ZM25 14V21H28V14Z',capacity:6,reserve:48,delay:.47,load:2.13,damage:88,reach:95},
+ {name:'Гранатомёт',hint:'Взрыв при ударе',explosive:true,tip:.77,icon:'M3 11H9V14H27V9H35V14H52V12H61V28H52V26H42L40 34H35V26H24L21 37H15L17 26H9V29H3ZM12 17V23H15V17ZM48 17V23H51V17Z',capacity:1,reserve:9,delay:1.1,load:2.35,damage:180,reach:135},
+ {name:'M4A1',hint:'Автомат',automatic:true,tip:.81,icon:'M2 16H13V19H18V14H21V9H34V14H37V16H48L50 11H52V17H62V21H49V23H35L38 35H31L27 24H24L21 34H15L18 23H12L2 29ZM24 12V15H31V12Z',capacity:30,reserve:180,delay:.086,load:1.84,damage:29,reach:116}
 ];
 for(const item of gear){item.rounds=item.capacity;item.stock=item.reserve}
 let combat={slot:0,hp:100,y:0,vy:0,aim:0,cool:0,reload:0,attack:null,alt:false,held:false,shot:false,
  kick:0,hurt:0,hit:0,show:0,guard:0,hand:0,quiet:0};
 const equipped=()=>gear[combat.slot];
 const armed=()=>!!equipped().capacity;
+const scoped=()=>equipped().scope&&combat.aim>.55&&!combat.reload&&!combat.respawn;
+// Reserve a few extra actors in the optical field without drawing the whole town.
+function sightCone(o,x,z,angle){
+ const dx=o.x-x,dz=o.z-z;
+ if(abs(dx)>245||abs(dz)>245)return false;
+ const s=sin(angle),c=cos(angle),depth=dx*s-dz*c;
+ return depth>0&&depth<245&&abs(dx*c+dz*s)<3+depth*.15
+}
+function inOptics(o,x,z){
+ return coop?coop.inOptics(o):scoped()&&sightCone(o,x,z,view)
+}
+function keepInSight(list,limit,x,z,drop){
+ let extra=0;
+ for(let i=limit;i<list.length;i++){
+  const o=list[i];
+  if(extra<10&&inOptics(o,x,z))list[limit+extra++]=o;
+  else if(drop)drop(o)
+ }
+ list.length=min(list.length,limit+extra)
+}
 const braced=()=>key.has('KeyX')&&!armed()&&!combat.attack;
 function icon(item){
  return '<svg viewBox="0 0 64 46" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="'+item.icon+'"/></svg>'
@@ -2338,7 +2375,8 @@ function combatHud(){
  const c=combat,m=equipped();
  $('equipment').hidden=drive&&!armed();
  $('belt').hidden=c.show<=0;
- $('crosshair').hidden=!armed();
+ $('optic').hidden=!scoped();
+ $('crosshair').hidden=!armed()||!!scoped();
  $('crosshair').style.cssText='--gap:'+((m===gear[4]?14:8)*(1-c.aim*.48)+c.kick*9)+'px;color:'+(c.hit>0?'#ffd36d':'white');
  $('confirm').hidden=c.hit<=0;
  $('hurt').hidden=c.hurt<=0;
@@ -2370,7 +2408,7 @@ function refill(){
 function equip(i){
  if(menu||drive&&i<2)return;
  const c=combat;
- if(drive&&i>4)i=2;
+ if(drive&&i>=gear.length)i=2;
  stopButtons();
  if(c.slot!==((i+gear.length)%gear.length))c.cool=0;
  c.slot=(i+gear.length)%gear.length;
@@ -2415,7 +2453,9 @@ function effect(kind){
  else if(kind==='volley'){note(151,.065,.137);note(1900,.074,.15,0,true)}
  else if(kind==='boom'){note(92,.43,1.08);note(1440,.38,.82,0,true);note(570,.23,1.31,.08,true)}
  else if(kind==='shot'){
-  const heavy=combat.slot===4,auto=combat.slot===3;
+  const m=equipped(),heavy=combat.slot===4||m.scope||combat.slot===6,auto=m.automatic;
+  if(m.explosive){note(104,.38,.48);note(660,.33,.32,0,true);return}
+  if(m.scope){note(4900,.29,.12,0,true);note(1020,.14,.56,.14,true)}
   note(heavy?125:auto?193:236,.34,heavy?.47:.19);
   note(auto?4500:heavy?2500:6400,.48,heavy?.52:auto?.15:.24,0,true);
   note(1400,.115,.39,.066,true);
@@ -2448,6 +2488,34 @@ function makeProp(slot){
   piece(shine,0,.14,-.201,.018,.02,.018);
   if(slot===2){
    piece(0x352624,0,-.026,.007,.071,.104,.062);tube(dark,.097,-.24,.024,.048)
+  }else if(slot===6){
+   piece(0x633f32,0,-.038,.017,.076,.122,.083).rotation.x=-.24;
+   tube(shine,.091,-.106,.084,.12);tube(steel,.094,-.264,.038,.21);
+   for(let s of [-1,1])for(let i=-1;i<=1;i++)piece(steel,s*.076,.09+i*.036,-.1,.012,.014,.081);
+   piece(shine,0,.139,-.342,.017,.028,.021)
+  }else if(slot===7){
+   tube(0x60643b,.104,-.219,.111,.99);
+   for(let z of [.264,.17,-.25,-.61,-.71])tube(dark,.104,z,.123,.052);
+   tube(0x181920,.104,-.739,.103,.063);
+   piece(steel,0,.23,-.145,.044,.077,.064);piece(dark,0,-.043,-.377,.054,.14,.06)
+  }else if(slot===5||slot===8){
+   const sniper=slot===5,tint=sniper?0x796748:0x303743;
+   piece(tint,0,.063,.193,.085,.11,.31);
+   piece(dark,0,.036,.34,.086,.157,.028);
+   piece(tint,0,.072,-.35,.092,.101,.342);
+   piece(steel,0,-.022,-.147,.069,sniper?.115:.207,.094).rotation.x=.17;
+   tube(dark,.097,sniper?-.81:-.646,.022,sniper?.62:.29);
+   tube(steel,.097,sniper?-1.068:-.77,.035,sniper?.128:.084);
+   if(sniper){
+    for(let z of [-.04,-.211])piece(dark,0,.163,z,.055,.094,.035);
+    tube(dark,.216,-.119,.043,.402);tube(steel,.216,-.303,.063,.126);
+    tube(0x52afbc,.216,-.368,.051,.009);tube(dark,.216,.063,.055,.07)
+   }else{
+    for(let i=0;i<9;i++)piece(dark,0,.077,-.212-i*.035,.099,.115,.014);
+    piece(dark,0,.146,-.51,.023,.121,.023);
+    for(let z of [-.04,-.173])piece(dark,0,.163,z,.04,.071,.022);
+    piece(dark,0,.197,-.107,.046,.017,.166)
+   }
   }else{
    const rifle=slot===3;
    piece(wood,0,.043,.15,.076,.106,.242).rotation.x=-.16;
@@ -2465,7 +2533,7 @@ function makeProp(slot){
  }
  p.visible=false;return p
 }
-const props=[null,...[1,2,3,4].map(makeProp)];
+const props=[null,...gear.slice(1).map((_,i)=>makeProp(i+1))];
 // The driver's weapon is independent of the hidden walking avatar.
 const windowGuns=props.map((p,i)=>{
  if(i<2)return null;
@@ -2475,7 +2543,7 @@ const windowGuns=props.map((p,i)=>{
 });
 function poseWindowGun(){
  const c=combat;
- for(let i=2;i<=4;i++)windowGuns[i].visible=drive&&c.slot===i&&!c.reload&&!c.respawn;
+ for(let i=2;i<gear.length;i++)windowGuns[i].visible=drive&&!scoped()&&c.slot===i&&!c.reload&&!c.respawn;
  if(!drive||!armed())return;
  const gun=windowGuns[c.slot],m=current.model;
  const side=sin(view-yaw)>.17?1:-1;
@@ -2563,7 +2631,7 @@ function fire(){
  const m=equipped(),c=combat;
  if(!m.rounds){effect('empty');reload();c.cool=.25;return}
  c.cool=m.delay;m.rounds--;c.kick=1;c.show=0;
- const muzzle=(drive?windowGuns:props)[c.slot].localToWorld(V(0,.095,c.slot===2?-.266:c.slot===3?-.79:-.83));
+ const muzzle=(drive?windowGuns:props)[c.slot].localToWorld(V(0,.095,-(m.tip??(c.slot===2?.266:c.slot===3?.79:.83))));
  const dir=camera.getWorldDirection(V()),right=V(1,0,0).applyQuaternion(camera.quaternion),up=V(0,1,0).applyQuaternion(camera.quaternion);
  const from=drive?V(cx,current.model.height*.8,cz):V(px,1.46+c.y,pz),toTip=muzzle.clone().sub(from);
  const short=trace(from,toTip.clone().normalize(),toTip.length());
@@ -2579,6 +2647,11 @@ function fire(){
   const delta=sight.point.clone().sub(muzzle);
   // Reject shots aimed back through the avatar when the camera is obstructed.
   if(delta.dot(dir)<0)delta.copy(dir).multiplyScalar(.18);
+  if(m.explosive){
+   if(short.target||short.solidHit||short.panes.length)grenadeImpact(short.panes[0]?.point||short.point,short.wall,short.panes[0]?.car||short.vehicle?.car);
+   else launchGrenade(muzzle,delta,m);
+   break
+  }
   const shot=(short.target||short.solidHit)?short:trace(muzzle,delta.clone().normalize(),min(m.reach,delta.length()+.16));
   if(shot!==short&&short.panes.length)shot.panes.unshift(...short.panes);
   const damage=m.damage*Math.pow(.86,shot.panes.length);
@@ -2596,7 +2669,7 @@ function fire(){
  for(let v of fleet)if(v.route&&hypot(v.x-from.x,v.z-from.z)<34)v.caution=1.5;
  flash.position.copy(muzzle);flash.scale.set(.097,.097,.24);flash.quaternion.copy(camera.quaternion);
  flash.visible=true;glint.position.copy(muzzle);glint.intensity=2.3;
- pitch=max(-.7,pitch-(c.slot===4?.038:c.slot===3?.008:.017)*(1-.45*c.aim));
+ pitch=max(-.7,pitch-(m.automatic?.008:m.scope?.023:c.slot===2?.017:.038)*(1-.45*c.aim));
  effect('shot');if(impacts)effect('impact');if(c.hit)effect('hit');
  combatHud()
 }
@@ -2640,7 +2713,7 @@ function hurtPlayer(w){
  injurePlayer(13)
 }
 function combatInput(code){
- if(/^Digit[1-5]$/.test(code))equip(Number(code.at(-1))-1);
+ if(/^Digit[1-9]$/.test(code))equip(Number(code.at(-1))-1);
  if(code==='KeyQ')equip(drive&&!armed()?2:combat.slot+1);
  if(code==='KeyR')reload();
  if(code==='Space')jump();
@@ -2693,9 +2766,10 @@ function combatStep(dt){
 // After aligning the camera, use its actual centre ray for this frame.
 function combatFrame(dt){
  animateEffects(dt);
+ advanceGrenades(dt);
  poseWindowGun();
  if(combat.respawn||campaign.war?.time<0)return;
- const c=combat,repeat=c.slot===3&&(c.held||key.has('KeyJ'));
+ const c=combat,repeat=equipped().automatic&&(c.held||key.has('KeyJ'));
  if(armed()&&(c.shot||repeat)&&!c.cool&&!c.reload)fire();
  c.shot=false
 }
@@ -2740,7 +2814,7 @@ function poseHero(){
   prop.position.set(.354-.06*aim,1.471+.082*aim-.15*load+.054*recoil,-.299-.097*aim+.083*recoil);
   prop.rotation.set(angle,-.183+.14*aim-load*.33,-.67*load,'YXZ');
   grip(1,prop.localToWorld(V(0,0,0)));
-  grip(0,prop.localToWorld(V(-.033,-.034-load*.18,c.slot===2?.014:-.171+load*.14)))
+  grip(0,prop.localToWorld(V(-.033,-.034-load*.18,c.slot===2||c.slot===6?.014:-.171+load*.14)))
  }else{
   const swing=a?clamp((a.progress-.16)/.65,0,1):0;
   const arc=sin(swing*PI);
@@ -3387,6 +3461,136 @@ function burn(v,dt){
  }
 }
 
+
+// A projectile belongs to one player's simulation, even when they change slots.
+// Sweep every segment to avoid skipping a thin fence on a slow frame.
+const grenades=[];
+function launchGrenade(p,delta,m){
+ const speed=57,range=m.reach;
+ const velocity=delta.clone().normalize().multiplyScalar(speed);
+ velocity.y+=min(delta.length(),range)*3/speed;
+ grenades.push({owner:combat,p:p.clone(),velocity,life:range/speed})
+}
+function grenadeTrail(a,b){
+ const line=new T.Line(new T.BufferGeometry().setFromPoints([a,b]),new T.LineBasicMaterial({color:0xffbe61,transparent:true}));
+ scene.add(line);effects.push({object:line,life:.12,total:.12});
+ const spark=new T.Mesh(new T.OctahedronGeometry(.115),new T.MeshBasicMaterial({color:0xffdc81,transparent:true}));
+ spark.position.copy(b);scene.add(spark);effects.push({object:spark,life:.096,total:.096})
+}
+function advanceGrenades(dt){
+ for(let i=grenades.length-1;i>=0;i--){
+  const g=grenades[i];
+  if(g.owner!==combat||dt<=0)continue;
+  const t=min(dt,g.life),move=g.velocity.clone().multiplyScalar(t);
+  move.y-=3*t*t;g.velocity.y-=6*t;g.life-=t;
+  const shot=trace(g.p,move.clone().normalize(),move.length());
+  const pane=shot.panes[0],end=pane?.point||shot.point;
+  grenadeTrail(g.p,end);
+  if(pane||shot.target||shot.solidHit||g.life<=0){
+   grenades.splice(i,1);
+   grenadeImpact(end,shot.wall,pane?.car||shot.vehicle?.car)
+  }else g.p=end
+ }
+}
+function blastVisual(p){
+ const [x,z]=here(),distance=hypot(x-p.x,z-p.z);
+ if(distance>170)return;
+ for(let i=0;i<18;i++){
+  const a=i*2.4,r=Math.random()*6;
+  plume(p,V(cos(a)*r,1+Math.random()*4,sin(a)*r),2.3+Math.random()*1.7,.38+Math.random()*.32,false)
+ }
+ for(let i=0;i<9;i++)plume(p,V(sin(i)*2,2+Math.random()*3,cos(i)*2),3.7,2.4,true);
+ flecks(p,crashUp,0x443938,32,.21,13,14,1.8);
+ flecks(p,crashUp,0xffac41,22,.074,15,14,1.28);
+ effect('boom');shake.amount=max(shake.amount,.52*max(0,1-distance/32));
+ glint.position.copy(p);glint.intensity=9
+}
+function grenadeImpact(p,wall,car){
+ blastVisual(p);
+ const {x,y,z}=p;
+ const bodies=new Set();
+ for(let i=-1;i<=1;i++)for(let j=-1;j<=1;j++){
+  for(const b of grid.get(index(x+i*cell,z+j*cell))||[])if(b.kind&&!b.broken&&Number.isFinite(b.strength))bodies.add(b)
+ }
+ for(const body of bodies){
+  const poly=body.p;
+  let gap=Infinity;
+  for(let i=0;i<poly.length;i++)gap=min(gap,dist(x,z,poly[i],poly[(i+1)%poly.length]));
+  const distance=body===wall?0:hypot(gap,max(0,y-body.h));
+  if(distance>(body.kind==='house'?3.35:7.5))continue;
+  const [u,v]=center(poly);
+  breakStructure(body,p,V(x-u,.14,z-v).normalize(),body.strength+1)
+ }
+ if(y<2.8){
+  const [d,s]=nearest(x,z);
+  if(s&&d<s.width*.5+.35)craterAt(x,z);
+  else if(!coop)stain(V(x,.102,z),crashUp,2.6,0x3e3737,50)
+ }
+ for(const v of fleet){
+  const d=hypot(x-v.x,z-v.z,y-v.model.height*.5);
+  if(d>=11||v.damage?.exploded)continue;
+  const f=1-d/11;
+  const kick=V(v.x-x,0,v.z-z).normalize().multiplyScalar(23*f);
+  launchCar(v,driveVelocity(v).add(kick),sin(v.yaw+x)*2.8*f,kick);
+  damageCar(v,v===car?180:155*f,p,true);
+  if(!v.damage.hp)v.damage.fuse=min(v.damage.fuse,.68)
+ }
+ const power=(a,b)=>max(0,180-18*hypot(a-x,b-z,y-1));
+ for(const w of warTargets()){
+  if(w.dead||!w.actor)continue;
+  const n=power(w.x,w.z);if(n>0)damageNPC(w,n)
+ }
+ if(coop)coop.blast(null,power);
+ else injurePlayer(power(...here()));
+ alertPeople(x,z,75,5)
+}
+
+// One bounded list controls the holes in the material, the crater meshes and driving.
+const craters=[];
+function roadDip(x,z){
+ for(const pit of craters){
+  const d=(pit.x-x)**2+(pit.z-z)**2;
+  if(d<4.84)return 1-d/4.84
+ }
+ return 0
+}
+function craterMesh(x,z){
+ const pos=[],rgb=[];
+ function tri(a,b,c,tint){pos.push(...a,...b,...c);for(let n=0;n<3;n++)rgb.push(...color(tint).toArray())}
+ const count=26;
+ function ray(i){
+  const a=(i%count)*2*PI/count,noise=sin(i%count*7.58+x+z);
+  const at=(r,h)=>[r*cos(a),h,r*sin(a)];
+  return [at(.94+noise*.1,-.28+noise*.05),at(1.59+noise*.12,.02),at(1.88+noise*.07,.18+noise*.07),at(2.38+noise*.36,-.058)]
+ }
+ for(let i=0;i<count;i++){
+  const a=ray(i),b=ray(i+1);
+  tri([0,-.39,0],a[0],b[0],i%3?0x302724:0x362e28);
+  for(let j=0;j<3;j++){
+   tri(a[j],a[j+1],b[j], [0x554039,0x4d4642,0x5d5c58][j]);
+   tri(b[j],a[j+1],b[j+1],[0x463832,0x383432,0x454342][j])
+  }
+ }
+ const geo=new T.BufferGeometry();
+ geo.setAttribute('position',new T.Float32BufferAttribute(pos,3));
+ geo.setAttribute('color',new T.Float32BufferAttribute(rgb,3));geo.computeVertexNormals();
+ const bowl=new T.Mesh(geo,new T.MeshLambertMaterial({side:T.DoubleSide,vertexColors:true}));
+ bowl.position.set(x,0,z);bowl.receiveShadow=true;scene.add(bowl);return bowl
+}
+function updateCraters(points){
+ for(const p of craters)if(p.mesh&&!points.some(([x,z])=>x===p.x&&z===p.z)){
+  scene.remove(p.mesh);p.mesh.geometry.dispose();p.mesh.material.dispose()
+ }
+ const next=points.map(([x,z],i)=>{
+  roadCuts.value[i].set(x,z);
+  return craters.find(c=>c.x===x&&c.z===z)||{x,z,mesh:coop?null:craterMesh(x,z)}
+ });
+ craters.splice(0,craters.length,...next);cutCount.value=craters.length
+}
+function craterAt(x,z){
+ if(craters.some(p=>hypot(x-p.x,z-p.z)<3.7))return;
+ const points=craters.map(p=>[p.x,p.z]);points.push([x,z]);updateCraters(points.slice(-maxCraters))
+}
 
 'use strict';
 // A fictional campaign laid over the same metre grid as the driving simulation.
@@ -4268,12 +4472,12 @@ function streetStep(dt,x,z){
   if(o.motion){tumble(o,dt);if(!o.motion)releaseFighter(o);continue}
   if(o.ride)continue;
   if(coop&&limit&&o.dead<6){coop.consider(o,range,seen);continue}
-  if(limit&&abs(o.x-x)<range&&abs(o.z-z)<range&&o.dead<6){
+  if(limit&&o.dead<6&&(abs(o.x-x)<range&&abs(o.z-z)<range||inOptics(o,x,z))){
    o.distance=hypot(o.x-x,o.z-z);
-   if(o.distance<range)seen.push(o)
+   if(o.distance<range||inOptics(o,x,z))seen.push(o)
   }
  }
- seen.sort((a,b)=>Number(!!(b.escort||b.backup))-Number(!!(a.escort||a.backup))||a.distance-b.distance);if(coop)coop.capNearby(seen,limit);else seen.length=min(seen.length,limit);
+ seen.sort((a,b)=>Number(!!(b.escort||b.backup))-Number(!!(a.escort||a.backup))||a.distance-b.distance);if(coop)coop.capNearby(seen,limit);else keepInSight(seen,limit,x,z);
  for(const o of ai.active)if(!o.motion&&!seen.includes(o))releaseFighter(o);
  ai.active=seen;
  for(const o of seen){
@@ -4862,7 +5066,9 @@ function tick(dt){
  // At full throttle the engine still has a small margin at the electronic limiter.
  const fast=model.brand==='bmw';
  const drag=fast?abs(speed)*.035+model.accel*.43*(speed/model.limit)**2:abs(speed)*.108+speed*speed*.004;
- let dragForce=(brake?16:!axis?3.3:0)+drag+(grass?abs(speed)*(model.awd?.225:.61):0);
+ const pit=roadDip(cx,cz);
+ if(pit>0&&abs(speed)>3)integrity(current).kick=max(current.damage.kick,pit*.088);
+ let dragForce=pit*abs(speed)*1.95+(brake?16:!axis?3.3:0)+drag+(grass?abs(speed)*(model.awd?.225:.61):0);
  speed=Math.sign(speed)*max(0,abs(speed)-dragForce*dt);speed=clamp(speed,-8.4,model.limit);
  if(abs(speed)>limit)speed=Math.sign(speed)*max(limit,abs(speed)-9*dt);
  steer=mix(steer,side,1-Math.exp(-dt*9.8));
@@ -4914,7 +5120,12 @@ function updateCamera(x,z){
    }
   }
  }
- const fov=62-(armed()?c.aim*19:0);
+ const zoom=equipped().scope&&!c.reload&&!c.respawn?c.aim:0;
+ if(zoom){
+  dist=mix(dist,.14,zoom);
+  if(!drive){x=mix(x,px,zoom);z=mix(z,pz,zoom);h=mix(h,1.63+c.y,zoom)}
+ }
+ const fov=62-(armed()?c.aim*19:0)-zoom*29.3;
  if(camera.fov!==fov){camera.fov=fov;camera.updateProjectionMatrix()}
  let u=sin(orbit),v=-cos(orbit);
  if(camera.aspect<.8)dist*=1.33;
@@ -4929,6 +5140,8 @@ function updateCamera(x,z){
  if(gun||drive&&armed())camera.lookAt(camera.position.x+u,camera.position.y-Math.tan(pitch-.036),camera.position.z+v);
  else camera.lookAt(x+u*(drive?2:1.44),h+.04,z+v*(drive?2:1.44));sky.position.copy(camera.position);
  if(coop)return;
+ hero.root.visible=!drive&&!scoped();
+ scene.fog.density=(quality?.00495:.008)*(1-.59*zoom);
  let X=Math.round(x/2)*2,Z=Math.round(z/2)*2;sun.target.position.set(X,0,Z);sun.position.set(X-64,81,Z-43);
  let range=quality?365:260;
  updateGreenery(x,z,quality);
@@ -5147,7 +5360,7 @@ const screen3d=$('scene');
 function mouseHeld(){return document.pointerLockElement===screen3d}
 function lookAround(dx,dy){
  if(menu)return;
- const factor=1-combat.aim*.48;
+ const factor=1-combat.aim*(equipped().scope?.85:.48);
  view+=dx*.0036*factor;pitch=clamp(pitch+dy*.003*factor,-.7,1.06);
  followTime=performance.now()+1800
 }
@@ -5188,7 +5401,7 @@ screen3d.onwheel=e=>{
  if(menu||!e.deltaY||performance.now()-wheelTime<65)return;
  wheelTime=performance.now();
  const dir=Math.sign(e.deltaY);
- equip(drive?armed()?2+(combat.slot-2+dir+3)%3:2:combat.slot+dir)
+ equip(drive?armed()?2+(combat.slot-2+dir+gear.length-2)%(gear.length-2):2:combat.slot+dir)
 };
 addEventListener('mousemove',e=>{
  if(mouseHeld()||fallbackMouse&&e.target===screen3d)lookAround(e.movementX,e.movementY)
@@ -5309,7 +5522,9 @@ const who=v=>members.filter(p=>p.drive&&p.current===v);
 const locationOf=p=>p.drive?p.current:p;
 const dist2=(a,b)=>(a.x-b.x)**2+(a.z-b.z)**2;
 let active=null,caller=null,round=0,netId=0;
-const lines=[],ruins=[];
+const lines=[],ruins=[],blasts=[],trails=[];
+blastVisual=p=>blasts.push(p.toArray());
+grenadeTrail=(a,b)=>trails.push([...a.toArray(),...b.toArray()]);
 campaign.joined=true;
 function use(p){
  active=p;
@@ -5352,15 +5567,22 @@ coop={
  driven:v=>members.some(p=>p.drive&&p.current===v&&p.seat===0&&!p.combat.respawn),
  otherPedestrian:v=>members.some(p=>p!==active&&!p.drive&&nearBody(v,p.x,p.z,.36)),
  near:(o,r)=>members.some(p=>dist2(o,locationOf(p))<r*r),
+ sight(p,o){
+  const c=p.combat,loc=locationOf(p);
+  return p.gear[c.slot].scope&&c.aim>.55&&!c.reload&&!c.respawn&&sightCone(o,loc.x,loc.z,p.view)
+ },
+ inOptics(o){return members.some(p=>this.sight(p,o))},
  consider(o,r,seen){
-  if(!this.near(o,r))return;
+  if(!this.near(o,r)&&!this.inOptics(o))return;
   o.distance=Math.sqrt(min(...members.map(p=>dist2(o,locationOf(p)))));seen.push(o)
  },
  capNearby(list,limit,drop){
   const keep=new Set();
   for(const p of members){
    const u=locationOf(p);
-   for(const o of list.slice().sort((a,b)=>dist2(a,u)-dist2(b,u)).slice(0,limit))keep.add(o)
+   const sorted=list.slice().sort((a,b)=>dist2(a,u)-dist2(b,u));
+   for(const o of sorted.slice(0,limit))keep.add(o);
+   if(p.gear[p.combat.slot].scope)for(const o of sorted.slice(limit).filter(o=>this.sight(p,o)).slice(0,10))keep.add(o)
   }
   for(let i=list.length-1;i>=0;i--)if(!keep.has(list[i])){if(drop)drop(list[i]);list.splice(i,1)}
  },
@@ -5415,7 +5637,7 @@ function seat(p){
  if(!slot){toggleDrive();storePlayer()}
  else{lowerHands();Object.assign(p,{current:v,drive:true,view:v.yaw,pitch:.12})}
  p.seat=slot;p.snap++;use(p);
- toast(slot?'Пассажир · 3–5 выбрать оружие':'Ты за рулём')
+ toast(slot?'Пассажир · 3–9 выбрать оружие':'Ты за рулём')
 }
 function enlist(p){
  const w=campaign.war,lead=members.find(t=>t.unit&&!t.unit.dead);
@@ -5471,12 +5693,13 @@ function connect(){
 }
 function disconnect(p){
  if(!members.includes(p))return;
+ for(let i=grenades.length-1;i>=0;i--)if(grenades[i].owner===p.combat)grenades.splice(i,1);
  leave(p);restoreBot(p);members.splice(members.indexOf(p),1);
  if(campaign.war)campaign.war.hero=null;
  announce('Игрок '+p.id+' отключился · Ведущий '+members[0]?.id)
 }
 
-const allowed=/^(Key[WASDJKNHQRXBC]|Digit[1-5]|ShiftLeft|ShiftRight|Space)$/;
+const allowed=/^(Key[WASDJKNHQRXBC]|Digit[1-9]|ShiftLeft|ShiftRight|Space)$/;
 function receive(p,data){
  if(!data||!Array.isArray(data.k)||!Array.isArray(data.a)||!Number.isFinite(data.v)||!Number.isFinite(data.p))return;
  p.input={k:data.k.slice(0,18).filter(c=>typeof c==='string'&&allowed.test(c)),v:norm(data.v),pitch:clamp(data.p,-.7,1.06),
@@ -5578,7 +5801,7 @@ function snapshot(){
  });
  const cars=[];
  for(const v of fleet){
-  if(!coop.near(v,235)&&!v.backup&&!coop.occupied(v))continue;
+  if(!coop.near(v,235)&&!coop.inOptics(v)&&!v.backup&&!coop.occupied(v))continue;
   const d=v.damage;
   cars.push([v.net??(v.net=++netId),v.model.id,q(v.x),q(v.z),q(v.yaw),q(v.speed),q(v.steer),q(v.spin),+v.braking,+!!v.route,v.patrol?v.crew:-1,v.backup?v.order:-1,
    d?Math.ceil(d.hp):100,q(d?.fuse),+!!d?.exploded,d?.flat||0,v.driverHP??100,v.passengerHP??100,d?.glass?.size?[...d.glass]:null,q(v.lift),q(v.roll),q(v.nod),q(d?.kick),q(v.slide?.length()??abs(v.speed))])
@@ -5594,7 +5817,7 @@ function snapshot(){
  for(const o of (w||raid)?.units||[])addPerson(o,2);
  const state={players,cars,people,team:campaign.team,war:matchData(w),raid:matchData(raid),lots:sectors.map(s=>s.owner).join(''),
   last:campaign.last,now:q(streetsAI.clock),reserve:[support.ready,support.until,support.cars.flatMap(v=>v.team).filter(o=>!o.dead).length],
-  lines:lines.splice(0),ruins};
+  blasts:blasts.splice(0),trails:trails.splice(0),pits:craters.map(c=>[c.x,c.z]),lines:lines.splice(0),ruins};
  return members.map(p=>{
   const c=p.combat;
   const view={...state,id:p.id,auto:nearestFor(p),mine:p.mine,note:p.note,sounds:[...p.sounds],ammo:p.gear.slice(2).map(m=>[m.rounds,m.stock]),
