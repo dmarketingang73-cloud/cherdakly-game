@@ -125,19 +125,20 @@ function advance(o,f){
 }
 function updateCars(s){
  const seen=new Set();support.cars=[];
- for(const [id,model,x,z,a,speed,steer,spin,braking,route,crew,order,hp,fuse,exploded,flat,driverHP,passengerHP,glass] of s.cars){
+ for(const [id,model,x,z,a,speed,steer,spin,braking,route,crew,order,hp,fuse,exploded,flat,driverHP,passengerHP,glass,lift,roll,nod,kick,roadSpeed] of s.cars){
   let v=net.cars.get(id);
   if(!v){v=createVehicle(models[model],{});net.cars.set(id,v)}
   seen.add(id);
   if(v.model.id!==model||v.damage&&(hp>v.damage.hp+1||v.damage.exploded&&!exploded))paintCar(v,models[model]);
   target(v,x,z,a);
-  Object.assign(v,{yaw:v.angle,speed,steer,spin,braking,route:!!route,patrol:crew>=0,crew,backup:order>=0,order,driverHP,passengerHP,glass});
+  Object.assign(v,{yaw:v.angle,speed,steer,spin,braking,route:!!route,patrol:crew>=0,crew,backup:order>=0,order,driverHP,passengerHP,glass,lift,roll,nod,roadSpeed});
   v.riders=s.players.filter(p=>p.seat>=0&&p.car===id);
   if(v.backup){v.team=[];support.cars.push(v)}
-  if(hp<100||flat||glass||v.damage){
+  if(hp<100||flat||glass||lift||nod||roll||v.damage){
    const d=integrity(v);
    if(exploded&&!d.exploded){d.ash=10;if(hypot(v.x-px,v.z-pz)<100)effect('boom')}
-   Object.assign(d,{hp,fuse,exploded,flat})
+   if(kick>d.kick+.01&&id===net.self.car&&net.self.seat>=0)shake.amount=max(shake.amount,kick*2);
+   Object.assign(d,{hp,fuse,exploded,flat,kick:kick||0})
   }
  }
  if(support.cars.length)support.cars[0].team=Array(s.reserve[2]).fill({dead:false});
@@ -270,7 +271,7 @@ function roomHud(){
  if(drive){
   const d=current.damage;
   $('vehicleName').textContent=current.model.name+(d?d.hp?' · '+Math.ceil(d.hp)+'%':d.exploded?' · Сгорела':' · Огонь · F':'');
-  $('num').textContent=Math.round(abs(speed)*3.6)
+  $('num').textContent=Math.round((current.roadSpeed??abs(speed))*3.6)
  }
  const [x,z]=here();$('street').textContent=(hypot(x,z)<35?'Кольцо':nearest(x,z,true)[1]?.name||'Чердаклы')+(goal?' · ⚑ '+Math.round(hypot(x-goal[0],z-goal[1]))+' м':'');
  if(goal&&hypot(x-goal[0],z-goal[1])<8)goal=null;
