@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ru"><head>
+<html lang="ru"><head><script>window.lanMode=new URLSearchParams(location.search).has("duo");window.duoVersion="55aa893f7d49";</script>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
 <title>Чердаклы и Енганаево • Вольная поездка</title>
 <style>
@@ -5526,4 +5526,268 @@ FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 
 -->
-</body></html>
+<script>
+// GitHub Pages only. The offline file and LAN server keep their own startup paths.
+(()=>{
+ const url=new URL(location.href),version=window.duoVersion;
+ url.hash='';url.searchParams.delete('duo');
+ const solo=url.href;
+ url.searchParams.set('duo','1');
+ const lobby=url.href;
+ function addButton(parent,id){
+  const button=document.createElement('button');
+  button.id=id;button.textContent='Играть вдвоём';button.onclick=()=>location.assign(lobby);
+  $(parent).prepend(button)
+ }
+ if(!window.lanMode){
+  addButton('help','duoMenu');addButton('tools','duoButton');
+  const css=document.createElement('style');
+  css.textContent='#duoButton{color:#ffda8d}@media(max-width:860px){#duoButton{display:none}}#help #duoMenu{margin:0 0 15px}';
+  document.head.append(css);return
+ }
+ const css=document.createElement('style');
+ css.textContent=`
+ #duo{position:fixed;inset:0;z-index:110;overflow:auto;touch-action:pan-y;display:flex;padding:20px 14px;
+ background:linear-gradient(180deg,#211f3c55,#211931da),linear-gradient(155deg,#316785,#ec8562)}
+ #duo article{margin:auto;width:min(460px,100%);background:#201c31f5;padding:clamp(20px,4vw,32px);border:1px solid #fff2;border-radius:22px;box-shadow:0 20px 80px #180f2f55}
+ #duo header{display:flex;align-items:center;justify-content:space-between;color:#83ebc7;font-weight:800;font-size:12px;letter-spacing:1.6px}
+ #duo h2{font:42px/1.1 Lob;margin:18px 0 12px;color:#fff4d8;text-shadow:1px 2px #c34f51}
+ #duo p,#duo label{font:500 15px/1.5 "Segoe UI",sans-serif;color:#eee8fa;display:block;margin:10px 0}
+ #duo small{display:block;color:#c4bcd5;line-height:1.45;margin:14px 0 0}
+ #duo button{background:#484061;min-height:42px}#duo button:hover{filter:brightness(1.2)}
+ #duo .main{width:100%;margin:8px 0;background:#ffca74;color:#2c2230;font-weight:750}
+ #duo .text{background:none;color:#ffda8d;padding:5px 0;min-height:32px;font-size:14px}
+ #duo input,#duo textarea{display:block;min-width:0;width:100%;border:1px solid #8a809c;border-radius:9px;user-select:text;background:#141427;color:#fff;padding:11px;font:18px Consolas,monospace}
+ #duo textarea{font-size:13px;resize:vertical;height:68px;margin:6px 0}
+ #duo .row{display:flex;gap:8px}#duo hr{border:0;border-top:1px solid #ffffff24;margin:17px 0}
+ #duo output{display:block;font:bold clamp(32px,8vw,46px) Consolas,monospace;letter-spacing:3px;color:#83ebc7;user-select:text;text-align:center;padding:15px 0}
+ #duo #duoStatus{color:#83ebc7;margin-top:14px}#duoStatus:empty{display:none}
+ `;
+ document.head.append(css);
+ document.body.insertAdjacentHTML('beforeend',`<section id="duo" aria-label="Игра вдвоём"><article>
+ <header>ЧЕРДАКЛЫ　/　2 ИГРОКА<button class="text" id="solo">В одиночку</button></header>
+ <h2 id="duoTitle">Игра вдвоём</h2>
+ <div id="options"><p>Создай комнату на одном компьютере. На втором открой игру и введи код.</p>
+ <button class="main" id="createRoom">Создать комнату</button>
+ <hr><form id="enterRoom"><label for="roomCode">Есть код комнаты?</label>
+ <div class="row"><input id="roomCode" autocomplete="off" placeholder="0000 0000" inputmode="numeric" maxlength="10" required><button>Войти</button></div></form>
+ <small>Код работает через PeerJS. Игра идёт напрямую между компьютерами. Оставь обе вкладки открытыми.</small></div>
+ <div id="waiting" hidden><p>Передай этот код второму игроку или отправь ему приглашение. Не публикуй код.</p><output id="inviteCode"></output><button class="main" id="copyInvite">Скопировать ссылку</button></div>
+ <div id="direct" hidden><p>Подключение в одной сети Wi-Fi без сервиса кодов. Обменяйтесь текстом через личные сообщения.</p>
+ <button class="main" id="offer">Создать приглашение</button>
+ <div id="outBlock" hidden><label id="outLabel" for="outText"></label><textarea id="outText" readonly></textarea><button id="copyText">Скопировать</button></div>
+ <div id="inBlock"><label for="inText" id="inLabel">Или вставь приглашение от ведущего</label><textarea id="inText" maxlength="32000" spellcheck="false"></textarea><button id="accept">Принять приглашение</button></div></div>
+ <p role="status" id="duoStatus"></p>
+ <footer><button class="text" id="manual">Подключиться вручную по Wi-Fi</button><button class="text" hidden id="again">Начать заново</button></footer>
+ </article></section>`);
+ const box=$('duo'),status=msg=>$('duoStatus').textContent=msg;
+ $('solo').onclick=()=>location.replace(solo);
+ function restart(hash=''){history.replaceState(null,'',lobby+hash);location.reload()}
+ $('again').onclick=()=>restart();
+ for(const type of ['keydown','keyup','blur'])window.addEventListener(type,e=>{
+  if(!box.hidden)e.stopImmediatePropagation()
+ },true);
+ $('boot').hidden=true;$('hud').hidden=true;
+ document.title='Чердаклы · Игра вдвоём';
+ let peer,pc,channel,worker,timer,pulse,started=false,ended=false,host=false,seen;
+ function script(name){
+  return new Promise((ok,fail)=>{
+   const el=document.createElement('script');el.src=name+'?v='+version;
+   el.onload=ok;el.onerror=fail;document.head.append(el)
+  })
+ }
+ function stop(msg){
+  if(ended)return;
+  ended=true;clearTimeout(timer);clearInterval(pulse);
+  if(window.duoSocket){window.duoSocket.readyState=3;window.duoSocket.onclose?.({})}
+  worker?.terminate();channel?.close();peer?.destroy();pc?.close();
+  box.hidden=false;
+  for(const id of ['direct','waiting','options'])$(id).hidden=true;
+  $('duoTitle').textContent=started?'Сеанс завершён':'Нет соединения';
+  $('again').hidden=false;$('manual').hidden=!!pc||started;
+  status(msg)
+ }
+ function timeout(ms,msg){clearTimeout(timer);timer=setTimeout(()=>stop(msg),ms)}
+ function wait(){
+  $('options').hidden=true;$('again').hidden=false;$('manual').hidden=true;
+  status('Подключаемся…')
+ }
+ async function copy(text,button){
+  try{await navigator.clipboard.writeText(text);button.textContent='Скопировано'}
+  catch{window.prompt('Скопируй текст',text)}
+ }
+ window.addEventListener('pagehide',()=>{
+  if(channel?.readyState==='open')channel.send('bye');
+  if(started)stop('Вы вышли из комнаты.')
+ });
+ function send(text){
+  if(channel.readyState==='open')channel.send(text)
+ }
+ function deliver(text){
+  // Room data is JSON, never markup. Refuse unexpected keys and tags from the peer.
+  const obj=JSON.parse(text,(key,value)=>{
+   if(key==='__proto__'||key==='constructor'||typeof value==='string'&&value.includes('<'))throw Error('Invalid data');
+   return value
+  });
+  if(!Array.isArray(obj.players)||obj.players.length!==2||obj.id!==2)throw Error('Wrong room');
+  window.duoSocket.onmessage({data:text})
+ }
+ function connected(dc){
+  if(started||ended)return;
+  started=true;clearTimeout(timer);channel=dc;seen=Date.now();
+  $('waiting').hidden=$('direct').hidden=true;
+  status('Загружаем общий мир…');
+  const lost=()=>stop('Второй игрок вышел или связь прервалась. Создайте новую комнату.');
+  const ready='ready-'+version;
+  let loaded=false,remote=false;
+  function launch(){
+   if(!host||worker||!loaded||!remote||ended)return;
+   worker=new Worker('room-worker.js?v='+version);
+   worker.onerror=()=>stop('Не удалось запустить общий мир. Обнови страницу.');
+   worker.onmessage=({data})=>{
+    if(ended)return;
+    worker.postMessage('ack');
+    if(dc.bufferedAmount<128000)send(data[1]);
+    window.duoSocket.onmessage({data:data[0]})
+   }
+  }
+  dc.addEventListener('close',lost);dc.addEventListener('error',lost);
+  dc.addEventListener('message',({data})=>{
+   if(ended||typeof data!=='string')return;
+   seen=Date.now();
+   if(data==='ping')return;
+   if(data==='bye')return lost();
+   if(data===ready){remote=true;launch();return}
+   if(data.startsWith('ready-'))return stop('Версии игры разные. Обновите игру на обоих компьютерах через Ctrl + F5.');
+   if(!loaded||!remote)return;
+   try{
+    if(host){
+     if(data.length<4096)worker?.postMessage({slot:1,input:JSON.parse(data)})
+    }else if(data.length<500000)deliver(data)
+   }catch{stop('Не удалось прочитать данные игры. Обновите обе вкладки.')}
+  });
+  pulse=setInterval(()=>{
+   if(Date.now()-seen>25000)return lost();
+   if(dc.bufferedAmount<1024)send('ping')
+  },2000);
+  window.duoSocket={readyState:1,get bufferedAmount(){return host?0:dc.bufferedAmount},
+   send(text){if(host)worker?.postMessage({slot:0,input:JSON.parse(text)});else send(text)},
+   exit:()=>{stop('Вы вышли из комнаты.');location.replace(solo)}
+  };
+  timeout(60000,'Не удалось получить данные игры. Обновите обе вкладки.');
+  script('duo-client.js').then(()=>{
+   if(ended)return;
+   const update=duoSocket.onmessage;
+   duoSocket.onmessage=e=>{
+    if(ended)return;
+    if(!box.hidden){
+     clearTimeout(timer);box.hidden=true;panel('');$('boot').hidden=false;
+     if(peer&&!peer.disconnected)peer.disconnect()
+    }
+    update(e)
+   };
+   loaded=true;send(ready);launch()
+  }).catch(()=>stop('Не удалось загрузить игровой клиент.'))
+ }
+ const random=()=>crypto.getRandomValues(new Uint32Array(1))[0];
+ const prefix='cher-duo-';
+ async function automatic(code){
+  if(typeof RTCPeerConnection==='undefined')return stop('Этот браузер не поддерживает WebRTC. Попробуйте Chrome или Edge.');
+  host=!code;wait();
+  timeout(16000,'Сервис кодов не отвечает. В одной сети можно подключиться вручную.');
+  const room=code||String(random()%100000000).padStart(8,'0');
+  try{
+   await script('peer.min.js');
+   if(ended)return;
+   peer=new Peer(prefix+(host?room:'g-'+random()+'-'+random()),{
+    secure:true,config:{iceServers:[{urls:'stun:stun.l.google.com:19302'}]}
+   });
+   let candidate;
+   function attach(conn){
+    if(candidate||ended||started){conn.close();return}
+    candidate=conn;
+    timeout(30000,'Нет прямой связи. Попробуйте одну сеть Wi-Fi и отключите VPN.');
+    conn.on('error',()=>stop('Соединение прервано. Проверьте сеть.'));
+    conn.on('close',()=>stop('Второй игрок отключился. Создайте новую комнату.'));
+    conn.on('open',()=>connected(conn.dataChannel))
+   }
+   peer.on('connection',conn=>{
+    if(host&&conn.label==='cher-duo'&&conn.serialization==='raw')attach(conn);
+    else conn.close()
+   });
+   peer.on('call',call=>call.close());
+   peer.on('error',e=>{
+    if(!started)stop(e.type==='peer-unavailable'?'Комната не найдена или уже занята. Проверь код и создай новую комнату.':'Не удалось подключиться через PeerJS. Попробуйте заново или вручную по Wi-Fi.')
+   });
+   peer.on('disconnected',()=>{if(!started)stop('Сервис кодов недоступен. Попробуйте подключиться вручную.')});
+   peer.on('open',()=>{
+    if(!host)return attach(peer.connect(prefix+room,{serialization:'raw',reliable:true,label:'cher-duo'}));
+    $('duoTitle').textContent='Код комнаты';$('waiting').hidden=false;
+    $('inviteCode').textContent=room.slice(0,4)+' '+room.slice(4);
+    $('copyInvite').onclick=()=>copy(lobby+'#join='+room,$('copyInvite'));
+    status('Ждём второго игрока…');
+    timeout(600000,'Срок приглашения истёк. Создай комнату заново.')
+   })
+  }catch{stop('Не удалось создать комнату. Попробуйте ручное подключение.')}
+ }
+ $('createRoom').onclick=()=>automatic();
+ $('enterRoom').onsubmit=e=>{
+  e.preventDefault();
+  const code=$('roomCode').value.replace(/\s/g,'');
+  if(/^\d{8}$/.test(code))automatic(code);else status('Введите 8 цифр с первого компьютера.')
+ };
+ // Manual signaling keeps working if the public rendezvous service is unavailable.
+ function manual(){
+  $('options').hidden=$('waiting').hidden=$('manual').hidden=true;
+  $('again').hidden=$('direct').hidden=false;$('duoTitle').textContent='По Wi-Fi';
+  status('');
+  function prepare(){
+   pc=new RTCPeerConnection({iceServers:[]});
+   pc.onconnectionstatechange=()=>{if(pc.connectionState==='failed')stop('Нет прямой связи. Проверьте, что компьютеры в одной сети Wi-Fi.')};
+   const bind=dc=>{dc.onopen=()=>connected(dc)};
+   if(host)bind(pc.createDataChannel('game'));
+   else pc.ondatachannel=e=>bind(e.channel)
+  }
+  async function local(){
+   await pc.setLocalDescription();
+   if(pc.iceGatheringState!=='complete')await new Promise(ok=>{
+    pc.onicegatheringstatechange=()=>{if(pc.iceGatheringState==='complete')ok()};
+    setTimeout(ok,4500)
+   });
+   if(ended)return;
+   $('outBlock').hidden=false;
+   $('outLabel').textContent=host?'1. Отправь приглашение второму игроку':'Отправь ответ ведущему';
+   $('outText').value=btoa(JSON.stringify(pc.localDescription));
+   $('outText').onclick=()=>$('outText').select();
+   $('copyText').onclick=()=>copy($('outText').value,$('copyText'));
+   if(host){$('inLabel').textContent='2. Вставь ответ второго игрока';$('accept').textContent='Начать игру';$('accept').disabled=false}
+   else $('inBlock').hidden=true;
+   status('Ждём второго игрока…');
+   timeout(600000,'Срок ожидания истёк.')
+  }
+  $('offer').onclick=async()=>{
+   $('offer').hidden=true;$('accept').disabled=true;host=true;status('Готовим приглашение…');
+   try{prepare();await local()}catch{stop('Не удалось создать приглашение.')}
+  };
+  $('accept').onclick=async()=>{
+   let desc;
+   try{
+    desc=JSON.parse(atob($('inText').value.trim()));
+    if(desc.type!==(host?'answer':'offer')||typeof desc.sdp!=='string')throw Error()
+   }catch{status('Проверь, что текст скопирован полностью.');return}
+   $('offer').hidden=true;$('accept').disabled=true;
+   try{
+    if(!host)prepare();
+    await pc.setRemoteDescription({type:desc.type,sdp:desc.sdp});
+    if(!host)await local();
+    else{status('Подключаемся…');timeout(30000,'Нет прямой связи между компьютерами.')}
+   }catch{stop('Приглашение не подошло. Создайте новое.')}
+  }
+ }
+ $('manual').onclick=()=>{if(ended)restart('#wifi');else manual()};
+ const join=/^#join=(\d{8})$/.exec(location.hash);
+ if(join){$('roomCode').value=join[1];status('Нажми «Войти», если знаешь ведущего.')}
+ if(location.hash==='#wifi')manual()
+})();
+
+</script></body></html>
