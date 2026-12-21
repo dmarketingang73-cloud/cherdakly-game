@@ -59,6 +59,7 @@ function extent(p){let x=p.map(t=>t[0]),z=p.map(t=>t[1]);return [min(...x),min(.
 function center(p){let [x,z,X,Z]=extent(p);return [(x+X)/2,(z+Z)/2]}
 function inside(x,z,p){let on=false;for(let i=0,j=p.length-1;i<p.length;j=i++){let [a,b]=p[i],[c,d]=p[j];if((b>z)!=(d>z)&&x<(c-a)*(z-b)/(d-b)+a)on=!on}return on}
 function dist(x,z,[a,b],[c,d]){let u=c-a,v=d-b,t=clamp(((x-a)*u+(z-b)*v)/(u*u+v*v||1),0,1);return hypot(x-a-u*t,z-b-v*t)}
+const roofSites=[];
 let buildingPart=null;
 function block(p,h=5,kind='',strength=0){
  const body={p,h,kind,strength};register(body,...extent(p));
@@ -71,6 +72,12 @@ function obstacle(x,z,r,y=0){
  if(x<bounds[0]||x>bounds[2]||z<bounds[1]||z>bounds[3])return true;
  for(let a of grid.get(index(x,z))||[]){
  if(a.h<y||a.broken)continue;
+ if(a.slope&&y>a.eaves){
+  const g=a.slope,dx=x-g.x,dz=z-g.z;
+  const across=abs(dx*g.v-dz*g.u)/g.halfDepth;
+  const along=g.gable?0:max(0,abs(dx*g.u+dz*g.v)-g.span)/(g.halfWidth-g.span);
+  if(y>a.h-(a.h-a.eaves)*max(across,along))continue
+ }
  if(a.p){let p=a.p;if(inside(x,z,p))return a;for(let i=0;i<p.length;i++)if(dist(x,z,p[i],p[(i+1)%p.length])<r)return a}
  else if(hypot(a.x-x,a.z-z)<a.r+r)return a}
  return false
@@ -408,7 +415,7 @@ for(let [id,type,levels,name,num,p] of GEO.buildings){
  if(id===310125888){wall=0xf3ddd0;roof=0x673f37}
  if(id===295882526){wall=0xb6d5de;roof=0x503f41}
  let batchB=batch(x,z),edges=[],best=Infinity,front;
- block(p,h+1.6,'house',library||dk?Infinity:380+floors*230+size*10);
+ const house=block(p,h+.025,'house',library||dk?Infinity:380+floors*230+size*10);
  for(let i=0;i<p.length;i++){
  let [a,b]=p[i],[d,e]=p[(i+1)%p.length],L=hypot(a-d,b-e);if(L<.2)continue;
  let ang=atan2(e-b,d-a),cx=(a+d)*.5,cz=(b+e)*.5;
@@ -451,6 +458,8 @@ for(let [id,type,levels,name,num,p] of GEO.buildings){
  let r=slab(x,z,w,depth,s.ang).map(([a,b])=>[a,h+.04,b]);
  const gable=id!==288454310&&(id%4!==1||station||profile);
  let top=min(station?2.45:4.15,depth*(gable?.376:.26)),span=w*(gable?.5:.355);
+ house.eaves=h+.04;house.h=h+top;
+ house.slope={x,z,u:s.u,v:s.v,halfDepth:depth*.5,halfWidth:w*.5,span,gable};
  let l=[x-s.u*span,h+top,z-s.v*span],d=[x+s.u*span,h+top,z+s.v*span];
  quad(batchB,r[0],r[1],d,l,roof);quad(batchB,r[2],r[3],l,d,roof);tri(batchB,r[0],l,r[3],gable?wall:roof);tri(batchB,r[1],r[2],d,gable?wall:roof);
  if(gable){
@@ -464,6 +473,11 @@ for(let [id,type,levels,name,num,p] of GEO.buildings){
   }
  }
  box(x+s.u*w*.27,h+top-.55,z+s.v*w*.27,.54,2,.61,0xa47766,s.ang)
+ }
+ if(size>5&&front&&Number.isFinite(house.strength)&&id!==310125888){
+  const [u,,v]=front.loc(0,0,-1.1);
+  const X=house.slope?.x??u,Z=house.slope?.z??v;
+  if(inside(X,Z,p))roofSites.push({x:X,z:Z,y:house.h,house})
  }
  for(let e of edges){
  let {L,ang,loc,panel}=e,n=e===front&&profile?profile[4]:Math.floor(L/(shop?3.15:3.45));if(!n)continue;
@@ -2036,7 +2050,7 @@ function trafficStep(dt){
   if(coop?.otherPedestrian(test)){v.speed=0;continue}
   let stopForPerson=false;
   if(range<130&&!other&&!playerHit)for(const person of nearbyPeople){
-   if(person.dead||person.motion||!nearBody(test,person.x,person.z,.27))continue;
+   if(person.dead||person.height||person.motion||!nearBody(test,person.x,person.z,.27))continue;
    if(v.speed>1.55)knockPerson(person,v,v.speed);
    else stopForPerson=true
   }
@@ -2177,7 +2191,7 @@ function releaseActor(w){
 function onRoad(w){return !!w.crossing&&w.next===(w.step===1?2:1)}
 function pedestrianBrake(v,u,f,desired){
  for(let w of nearbyPeople){
-  if(w.motion||w.dead)continue;
+  if(w.motion||w.dead||w.height)continue;
   let dx=w.x-v.x,dz=w.z-v.z,along=dx*u+dz*f;
   if(along<0||along>18||abs(dx*f-dz*u)>v.model.side+.72)continue;
   desired=min(desired,max(0,(along-v.model.half-1.6)*1.2))
@@ -2579,13 +2593,13 @@ function animateEffects(dt){
 
 // The centre of the screen and the muzzle have different sightlines.
 // Check both, so an obstacle beside the player intercepts a shot.
-function trace(origin,dir,range,people=true){
+function trace(origin,dir,range,people=true,npc=false){
  let distance=range,target=null,solidHit=false;
  const ray=new T.Ray(origin,dir);
  const box3=new T.Box3(),contact=V();
  if(people)for(let w of warTargets()){
   if(w.dead||!w.actor)continue;
-  const h=w.actor.root.scale.y*1.94;
+  const floor=w.height||0,h=w.actor.root.scale.y*(floor?1.22:1.94);
   if(w.motion){
    const o=w.actor.root;o.updateWorldMatrix(true,true);
    const shapes=[];o.traverseVisible(m=>{if(m.isMesh&&m!==w.actor.shadow)shapes.push(m)});
@@ -2593,7 +2607,7 @@ function trace(origin,dir,range,people=true){
    if(h){distance=h.distance;target=w}
    continue
   }
-  box3.min.set(w.x-.296,.06,w.z-.296);box3.max.set(w.x+.296,h+.06,w.z+.296);
+  box3.min.set(w.x-.296,floor+.06,w.z-.296);box3.max.set(w.x+.296,floor+h+.06,w.z+.296);
   if(ray.intersectBox(box3,contact)){
    const d=origin.distanceTo(contact);
    if(d<distance){distance=d;target=w}
@@ -2607,7 +2621,7 @@ function trace(origin,dir,range,people=true){
    distance=step;solidHit=true;target=null;break
   }
  }
- const {panes,hit}=vehicleTrace(origin,dir,distance);
+ const {panes,hit}=vehicleTrace(origin,dir,distance,npc);
  if(hit){distance=hit.distance;solidHit=true;target=null;wall=null}
  return {point:ray.at(distance,V()),target,solidHit,distance,panes,vehicle:hit,wall}
 }
@@ -2617,7 +2631,7 @@ function damageNPC(w,amount,collision=false){
  if(w.dead)return;
  w.hp=max(0,(w.hp??100)-amount);w.hurt=.29;w.look=0;w.swing=0;
  if(!collision)combat.hit=.17;
- if(amount>8)blood(V(w.x,.96*(w.actor?.root.scale.y||1)+(w.motion?.y||0),w.z),amount);
+ if(amount>8)blood(V(w.x,(w.height||0)+.96*(w.actor?.root.scale.y||1)+(w.motion?.y||0),w.z),amount);
  if(!w.hp){
   w.dead=.001;w.anger=0;w.walking=false;
   w.angle=atan2(px-w.x,w.z-pz);
@@ -2679,7 +2693,7 @@ function meleeClear(w){
 function meleeTarget(reach){
  let best=null,score=Infinity;
  for(let w of warTargets()){
-  if(w.dead||w.motion&&w.motion.y>1.3)continue;
+  if(w.dead||w.height||w.motion&&w.motion.y>1.3)continue;
   const dx=w.x-px,dz=w.z-pz,d=hypot(dx,dz),dot=(sin(view)*dx-cos(view)*dz)/max(.001,d);
   if(d>reach||dot<.36||d-dot*.65>=score||!meleeClear(w))continue;
   best=w;score=d-dot*.65
@@ -2972,12 +2986,24 @@ function damagedPose(v,dt){
  }
 }
 // Visibility probes never mutate the world. The muzzle ray alone commits the hit.
-function vehicleTrace(origin,dir,range){
+function vehicleTrace(origin,dir,range,npc=false){
  const ray=new T.Raycaster(origin,dir,.001,range),hits=[];
  for(const v of fleet){
-  if(drive&&v===current)continue;
+  if(!npc&&drive&&v===current)continue;
   const offset=V(v.x,1,v.z).sub(origin),along=offset.dot(dir);
   if(along< -4||along>range+4||offset.lengthSq()-along*along>16)continue;
+  if(npc){
+   // Test moving vehicles at their simulated transform even outside the camera.
+   const inv=new T.Matrix4().makeRotationY(v.yaw);
+   const local=ray.ray.clone();local.origin.sub(V(v.x,v.lift||0,v.z));local.applyMatrix4(inv);
+   const {half,side,height}=v.model;
+   const hit=local.intersectBox(new T.Box3(V(-side,0,-half),V(side,height,half)),V());
+   if(hit){
+    const distance=hit.distanceTo(local.origin);
+    if(distance<=range)hits.push({car:v,distance,object:{name:'body'},point:ray.ray.at(distance,V())})
+   }
+   continue
+  }
   if(!v.visual){
    v.visual=vehicleMesh(v.model);v.visual.position.set(v.x,.055,v.z);v.visual.rotation.y=-v.yaw;
    scene.add(v.visual);seatDriver(v)
@@ -3069,7 +3095,8 @@ function breakStructure(body,p,n,energy){
  body.broken=true;
  const [x,z]=center(body.p);
  const pieces=body.pieces.map(({batch,start,end})=>({attr:batch.geo.attributes.position,start,source:batch.geo.attributes.position.array.slice(start,end)}));
- sinking.push({pieces,x,z,t:0,span:house?1.26:.45,n:n.clone()});
+ const fall=house?(body.fall={t:0,x:n.x,z:n.z}):null;
+ sinking.push({pieces,x,z,t:0,fall,span:house?1.26:.45,n:n.clone()});
  for(let i=0;i<min(16,body.p.length*3);i++){
   const [u,v]=body.p[i%body.p.length];
   flecks(V(mix(x,u,.74),min(3,body.h*.6),mix(z,v,.74)),n,tint,5,house?.32:.17,6,11,1.8)
@@ -3257,14 +3284,14 @@ function vehicleMove(x,z,angle){
   speed*=.64
  }
  for(const w of nearbyPeople){
-  if(w.dead||w.motion||w.escort&&w.boarding>0||!nearBody(target,w.x,w.z,.29))continue;
+  if(w.dead||w.height||w.motion||w.escort&&w.boarding>0||!nearBody(target,w.x,w.z,.29))continue;
   if(abs(speed)<1.45){speed=0;alertPeople(cx,cz,5,.95);return}
   knockPerson(w,current,speed);speed*=.91
  }
  cx=x;cz=z;yaw=angle;return true
 }
 function knockPerson(w,v,velocity){
- if(w.dead||w.motion)return;
+ if(w.dead||w.motion||w.height)return;
  const power=abs(velocity),a=v.yaw+(velocity<0?PI:0);
  const lateral=(w.x-v.x)*cos(a)+(w.z-v.z)*sin(a);
  const heading=a+clamp(lateral*.46,-.55,.55),force=min(19,power*.85+1);
@@ -3342,7 +3369,7 @@ function damageFrame(dt){
   if(v.damage){burn(v,dt);v.damage.timer=max(0,v.damage.timer-dt);damagedPose(v,dt)}
  }
  for(let i=sinking.length-1;i>=0;i--){
-  const s=sinking[i];s.t=min(1,s.t+dt/s.span);
+  const s=sinking[i];s.t=min(1,s.t+dt/s.span);if(s.fall)s.fall.t=s.t;
   const f=s.t*s.t;
   for(const {attr,start,source} of s.pieces){
    for(let j=0;j<source.length;j+=3){
@@ -3441,7 +3468,7 @@ function detonate(v){
   if(n>0)damageCar(b,n,p)
  }
  for(const o of nearbyPeople)if(!o.dead&&o.age!==0){
-  const n=blast(o.x,o.z);if(n>0)damageNPC(o,n,true)
+  const n=max(0,blast(o.x,o.z)-(o.height||0)*17);if(n>0)damageNPC(o,n,true)
  }
  alertPeople(v.x,v.z,55,5)
 }
@@ -3465,11 +3492,11 @@ function burn(v,dt){
 // A projectile belongs to one player's simulation, even when they change slots.
 // Sweep every segment to avoid skipping a thin fence on a slow frame.
 const grenades=[];
-function launchGrenade(p,delta,m){
+function launchGrenade(p,delta,m,source=null){
  const speed=57,range=m.reach;
  const velocity=delta.clone().normalize().multiplyScalar(speed);
  velocity.y+=min(delta.length(),range)*3/speed;
- grenades.push({owner:combat,p:p.clone(),velocity,life:range/speed})
+ grenades.push({owner:source?streetsAI:combat,source,p:p.clone(),velocity,life:range/speed})
 }
 function grenadeTrail(a,b){
  const line=new T.Line(new T.BufferGeometry().setFromPoints([a,b]),new T.LineBasicMaterial({color:0xffbe61,transparent:true}));
@@ -3477,18 +3504,18 @@ function grenadeTrail(a,b){
  const spark=new T.Mesh(new T.OctahedronGeometry(.115),new T.MeshBasicMaterial({color:0xffdc81,transparent:true}));
  spark.position.copy(b);scene.add(spark);effects.push({object:spark,life:.096,total:.096})
 }
-function advanceGrenades(dt){
+function advanceGrenades(dt,owner=combat){
  for(let i=grenades.length-1;i>=0;i--){
   const g=grenades[i];
-  if(g.owner!==combat||dt<=0)continue;
+  if(g.owner!==owner||dt<=0)continue;
   const t=min(dt,g.life),move=g.velocity.clone().multiplyScalar(t);
   move.y-=3*t*t;g.velocity.y-=6*t;g.life-=t;
-  const shot=trace(g.p,move.clone().normalize(),move.length());
+  const shot=trace(g.p,move.clone().normalize(),move.length(),!g.source,!!g.source);
   const pane=shot.panes[0],end=pane?.point||shot.point;
-  grenadeTrail(g.p,end);
+  if(!g.source||(coop?coop.near(end,170):camera.position.distanceTo(end)<170))grenadeTrail(g.p,end);
   if(pane||shot.target||shot.solidHit||g.life<=0){
    grenades.splice(i,1);
-   grenadeImpact(end,shot.wall,pane?.car||shot.vehicle?.car)
+   grenadeImpact(end,shot.wall,pane?.car||shot.vehicle?.car,g.source)
   }else g.p=end
  }
 }
@@ -3505,7 +3532,7 @@ function blastVisual(p){
  effect('boom');shake.amount=max(shake.amount,.52*max(0,1-distance/32));
  glint.position.copy(p);glint.intensity=9
 }
-function grenadeImpact(p,wall,car){
+function grenadeImpact(p,wall,car,source=null){
  blastVisual(p);
  const {x,y,z}=p;
  const bodies=new Set();
@@ -3529,16 +3556,35 @@ function grenadeImpact(p,wall,car){
  for(const v of fleet){
   const d=hypot(x-v.x,z-v.z,y-v.model.height*.5);
   if(d>=11||v.damage?.exploded)continue;
+  if(source&&v.crew===source.crew&&v.patrol&&v.route)continue;
   const f=1-d/11;
   const kick=V(v.x-x,0,v.z-z).normalize().multiplyScalar(23*f);
   launchCar(v,driveVelocity(v).add(kick),sin(v.yaw+x)*2.8*f,kick);
   damageCar(v,v===car?180:155*f,p,true);
   if(!v.damage.hp)v.damage.fuse=min(v.damage.fuse,.68)
  }
- const power=(a,b)=>max(0,180-18*hypot(a-x,b-z,y-1));
+ const power=(a,b,h=0)=>max(0,180-18*hypot(a-x,b-z,y-1-h));
+ if(source){
+  // Resolve the blast from the firing faction, never from the local player's team.
+  for(const w of new Set([campaign.war,campaign.raid]))if(w&&w.done===undefined){
+   for(const o of w.units)if(!o.dead&&w.teams[o.team]!==source.crew){
+    const n=power(o.x,o.z,o.height);if(n>0)strikeUnit(o,n)
+   }
+  }
+  for(const o of streetsAI.foot){
+   if(o.dead||o.ride||o.crew===source.crew||abs(o.x-x)>10||abs(o.z-z)>10)continue;
+   const n=power(o.x,o.z,o.height);
+   if(n>0){o.hp=max(0,o.hp-n);o.hurt=.23;if(!o.hp){o.dead=.001;o.target=null}}
+  }
+  if(!campaign.war&&campaign.joined&&campaign.team!==source.crew){
+   if(coop)coop.blast(null,power);
+   else if(playerExposed())injurePlayer(power(...here()))
+  }
+  alertPeople(x,z,75,5);return
+ }
  for(const w of warTargets()){
   if(w.dead||!w.actor)continue;
-  const n=power(w.x,w.z);if(n>0)damageNPC(w,n)
+  const n=power(w.x,w.z,w.height);if(n>0)damageNPC(w,n)
  }
  if(coop)coop.blast(null,power);
  else injurePlayer(power(...here()));
@@ -3958,11 +4004,8 @@ function recruit(g,i,chief=false){
   actor.chief=chief;
   if(chief)chiefOutfit(actor,g);
   else teamGear(actor,g,i);
-  const parts=new T.Group();
-  part(parts,0x15161e,.129,1.39,-.581,.091,.11,.73);
-  part(parts,0x90542b,.129,1.375,-.736,.11,.085,.244);
-  part(parts,0x20232b,.129,1.25,-.515,.08,.23,.123);
-  const rifle=bake(parts);actor.root.add(rifle);actor.rifle=rifle;
+  const rifle=new T.Mesh(gunMesh(3),hullMaterial);
+  rifle.castShadow=rifle.receiveShadow=true;actor.root.add(rifle);actor.rifle=rifle;
   const marker=new T.Mesh(new T.OctahedronGeometry(.106),new T.MeshBasicMaterial({color:g.paint}));
   marker.position.y=2.22;actor.root.add(marker);actor.marker=marker;
   actor.crew=g.id;actor.skin=i;unitPool.push(actor)
@@ -3995,6 +4038,7 @@ function warSpawn(o){
  }
  Object.assign(o,{x:home.x,z:home.z,node:home,trail:[],replan:0,stuck:0,scout:w.time+9+Math.random()*14,
   hp:100,counted:false,dead:0,angle:atan2(w.sector.x-home.x,home.z-w.sector.z),cool:1.6+Math.random()*2,immune:w.time>0?3:0,hurt:0,target:null});
+ if(!o.player)setRole(o);
  if(o.player)placeHero(o);
  else if(o.actor)poseFighter(o,false)
 }
@@ -4009,6 +4053,7 @@ function createMatch(s,defender,challenger,automatic=false){
   const o={match:w,team:spawn.team,spawn,player:false,fighter:true,phase:spawn.i*4,age:1,think:Math.random()*.55};
   w.units.push(o);warSpawn(o)
  }
+ sendPatrols(w);
  return w
 }
 function releaseFighter(o){
@@ -4028,9 +4073,9 @@ function beginWar(s,enemy){
  campaign.war=w;campaign.selected=s.id;campaign.joined=true;dress();saveDistricts();
  drive=false;speed=steer=0;nearCam=false;goal=null;hero.root.visible=true;syncVehicle();panel('');enableAudio();
  // Replace one bot without changing the existing score, position or team size.
- const allies=w.units.filter(o=>!o.team&&!o.dead&&!carAt(o.x,o.z,.45));
+ const allies=w.units.filter(o=>!o.team&&!o.roof&&!o.launcher&&!o.dead&&!carAt(o.x,o.z,.45));
  const safety=o=>min(...w.units.filter(t=>t.team&&!t.dead).map(t=>hypot(t.x-o.x,t.z-o.z)));
- const player=allies.sort((a,b)=>safety(b)-safety(a))[Math.floor(allies.length*.5)]||w.units.find(o=>!o.team);
+ const player=allies.sort((a,b)=>safety(b)-safety(a))[Math.floor(allies.length*.5)]||w.units.find(o=>!o.team&&!o.roof&&!o.launcher);
  releaseFighter(player);w.hero=player;player.actor=hero;player.player=true;w.lastLine='';
  if(player.dead||carAt(player.x,player.z,.4)){player.dead=1;warSpawn(player)}else placeHero(player);
  player.immune=w.time>0?3:0;
@@ -4050,6 +4095,7 @@ function endWar(winner){
  campaign.last=msg+' · Квадрат № '+(w.sector.id+1)+' · '+crews[w.sector.owner].name;
  for(const o of w.units)releaseFighter(o);
  w.hero.player=false;w.hero.actor=null;
+ if(!ongoing)releaseRoofs(w);
  if(ongoing&&!w.hero.dead){
   const o=w.hero;
   o.node=closestNode(w.sector.graph.nodes,o.x,o.z);o.trail=[o.node];o.replan=2;o.target=null
@@ -4089,8 +4135,12 @@ function warTargets(){
 }
 function clearShot(o,t){
  const dx=t.x-o.x,dz=t.z-o.z,d=hypot(dx,dz);
- for(let i=.45;i<d;i+=.51)if(blocked(o.x+dx*i/d,o.z+dz*i/d,.11,1.28))return false;
- for(const v of fleet)if(v!==o&&v!==t&&v!==o.ride&&v!==t.vehicle&&abs(v.x-o.x)<d+3&&abs(v.z-o.z)<d+3&&dist(v.x,v.z,[o.x,o.z],[t.x,t.z])<v.model.side+.08)return false;
+ const start=shotLevel(o),end=aimLevel(t);
+ for(let i=.35;i<d;i+=.4)if(blocked(o.x+dx*i/d,o.z+dz*i/d,.11,mix(start,end,i/d)))return false;
+ for(const v of fleet)if(v!==o&&v!==t&&v!==o.ride&&v!==t.vehicle&&abs(v.x-o.x)<d+3&&abs(v.z-o.z)<d+3&&dist(v.x,v.z,[o.x,o.z],[t.x,t.z])<v.model.side+.08){
+  const k=clamp(((v.x-o.x)*dx+(v.z-o.z)*dz)/(d*d||1),0,1);
+  if(mix(start,end,k)<v.model.height+.1)return false
+ }
  return true
 }
 function poseFighter(o,moving){
@@ -4099,17 +4149,26 @@ function poseFighter(o,moving){
  if(!a.root.visible)return;
  const fall=clamp(o.dead/.61,0,1);
  a.marker.visible=a.rifle.visible=a.shadow.visible=!o.dead;
- a.walk(o.phase,moving?.87:0);
- a.root.position.set(o.x,.065+fall*.18,o.z);a.root.rotation.set(fall*1.54,-o.angle,0,'YXZ');
+ const perch=!!o.height;
+ a.walk(o.phase,moving&&!perch?.87:0);
+ for(const leg of a.legs){
+  leg.hip.position.y=perch?.16:.914;
+  if(perch){leg.hip.rotation.x=1.98;leg.knee.rotation.x=-1.4}
+ }
+ if(perch)a.torso.position.y=.16;
+ a.marker.position.y=perch?1.51:2.22;
+ a.root.position.set(o.x,(o.height||0)+.065+fall*.18,o.z);a.root.rotation.set(fall*1.54,-o.angle,0,'YXZ');
  if(a.nameplate){
   a.nameplate.visible=!o.dead;
   a.nameplate.quaternion.copy(a.root.quaternion).invert().multiply(camera.quaternion)
  }
  a.torso.rotation.x+=o.hurt;
  if(!o.dead)for(let i=0;i<2;i++){
-  a.arms[i].shoulder.rotation.x=1.13;a.arms[i].elbow.rotation.x=.64;a.arms[i].shoulder.rotation.z=i?-.22:.46
+  a.arms[i].shoulder.rotation.x=1.13+(o.aimTilt||0);a.arms[i].elbow.rotation.x=.64;a.arms[i].shoulder.rotation.z=i?-.22:.46
  }
- a.rifle.rotation.x=(o.street?streetsAI.clock-o.lastFire<.22:o.cool>3.32)?.14:0
+ a.rifle.geometry=gunMesh(o.gun||3);
+ a.rifle.position.set(.13,perch?.627:1.298,-.39);
+ a.rifle.rotation.x=(o.aimTilt||0)+(o.firing||streetsAI.clock-o.lastFire<.16?.105:0)
 }
 function scout(w,o,dt){
  o.replan-=dt;
@@ -4139,10 +4198,12 @@ function scout(w,o,dt){
  return false
 }
 function findRival(w,o){
- const targets=[];
+ const car=battleVehicle(w,o);
+ if(car)return car;
+ const targets=[],reach=weaponRange(o);
  for(const t of w.units)if(o.team!==t.team&&!t.dead&&!t.immune){
   const d=hypot(o.x-t.x,o.z-t.z);
-  if(d<38)targets.push({d,t})
+  if(d<reach)targets.push({d,t})
  }
  targets.sort((a,b)=>a.d-b.d);
  return targets.find(a=>clearShot(o,a.t))?.t
@@ -4165,7 +4226,8 @@ function simulateMatch(w,dt){
   const o=w.units[w.reverse?w.units.length-1-i:i];
   if(o.player)continue;
   const range=hypot(o.x-x,o.z-z);
-  if(coop?coop.near(o,165):range<165){
+  lostRoof(o);
+  if((coop?coop.near(o,165):range<165)||inOptics(o,x,z)){
    if(!o.actor)o.actor=recruit(crews[w.teams[o.team]],o.spawn.i%5)
   }else if(o.actor)releaseFighter(o);
   if(o.dead){
@@ -4182,23 +4244,30 @@ function simulateMatch(w,dt){
    const prev=o.target;o.target=findRival(w,o);
    if(o.target&&prev!==o.target)o.cool=max(o.cool,.7+Math.random()*1.35)
   }
-  const t=o.target,live=t&&!t.dead&&!t.immune;
+  const t=o.target,live=t&&!t.dead&&!t.immune&&(!t.patrol||launcherTarget(o,t));
+  aimGun(o,live?t:null);
   const gap=live?hypot(o.x-t.x,o.z-t.z):Infinity;
   let moving=false;
-  if(!live||gap>38)moving=scout(w,o,dt);
+  if(!live||gap>squadGuns[o.gun].reach)moving=!o.roof&&scout(w,o,dt);
   else{
    const ang=atan2(t.x-o.x,o.z-t.z);
    o.angle=turn(o.angle,ang,min(1,dt*9));
    if(o.cool<=0&&clearShot(o,t)){
-    o.cool=2.2+Math.random()*2.2;
-    const hit=Math.random()<(t.player?.23:.43)-.004*gap;
-    if(coop?coop.near(o,120):range<120){
-     tracer(V(o.x+sin(ang)*.76,1.36,o.z-cos(ang)*.76),V(t.x+(hit?0:1.55),hit?1.2:.17,t.z),false);
-     if(w.sound<=0){effect('volley');w.sound=.23}
+    const spec=squadGuns[o.gun];
+    o.cool=(2.2+Math.random()*2.2)*spec.delay;
+    o.lastFire=streetsAI.clock;
+    if(t.patrol)npcLaunch(o,t);
+    else{
+     const hit=Math.random()<spec.accuracy-(t.player?.27:.08)-gap*(o.roof?.002:.004);
+     if(coop?coop.near(o,155):range<155){
+      tracer(V(o.x+sin(ang)*.76,shotLevel(o),o.z-cos(ang)*.76),V(t.x+(hit?0:1.55),aimLevel(t)-(hit?0:.85),t.z),false);
+      if(w.sound<=0){effect('volley');w.sound=.23}
+     }
+     if(hit)strikeUnit(t,Math.round(spec.power*(t.player?.58:.95)))
     }
-    if(hit)strikeUnit(t,t.player?13:21)
    }
   }
+  o.walking=moving;
   if(o.actor)poseFighter(o,moving);
   if(w.done!==undefined)break
  }
@@ -4212,8 +4281,133 @@ function warStep(dt){
 
 
 'use strict';
+// Combat slots are shared with the player's inventory. NPC balance is independent.
+const squadGuns={
+ 2:{reach:32,delay:1.04,power:17,accuracy:.53},
+ 3:{reach:44,delay:1,power:22,accuracy:.51},
+ 4:{reach:24,delay:1.17,power:39,accuracy:.59},
+ 5:{reach:122,delay:1.95,power:62,accuracy:.72},
+ 6:{reach:40,delay:1.23,power:31,accuracy:.55},
+ 7:{reach:80,delay:2.4},
+ 8:{reach:47,delay:.91,power:19,accuracy:.54}
+};
+const groundSlots=[3,8,2,6,3,8,4,2,4,8,6];
+const squadModels=new Map();
+function gunMesh(slot){
+ if(!squadModels.has(slot)){
+  const g=props[slot].clone();g.position.set(0,0,0);g.rotation.set(0,0,0);
+  squadModels.set(slot,bake(g).geometry)
+ }
+ return squadModels.get(slot)
+}
+for(const s of sectors)s.roofs=[];
+for(const site of roofSites){
+ const s=sectorAt(site.x,site.z);
+ if(!s||blocked(site.x,site.z,.21,site.y+.12))continue;
+ site.sector=s;s.roofs.push(site)
+}
+function chooseRoof(o,sites,x,z){
+ let closest=null,best=Infinity;
+ for(const site of sites){
+  if(site.house.broken||site.guard||site.taken)continue;
+  const rank=hypot(site.x-x,site.z-z)-site.y*1.6;
+  if(rank<best){best=rank;closest=site}
+ }
+ return closest
+}
+function setRole(o){
+ const i=o.street?o.number:o.spawn.i,crew=o.street?o.crew:o.match.teams[o.team];
+ if(o.roof?.guard===o)o.roof.guard=null;
+ if(o.roof?.taken===o)o.roof.taken=null;
+ o.roof=null;o.height=0;o.aimTilt=0;o.lastFire=-Infinity;
+ const sniper=o.street?o.guard<0&&i%20===6:i===6||i===15;
+ if(sniper){
+  const site=chooseRoof(o,o.street?crews[crew].lookouts:o.match.sector.roofs,o.x,o.z);
+  if(site){
+   o.roof=site;o.height=site.y;o.x=site.x;o.z=site.z;
+   if(o.street){site.guard=o;o.post=site.sector}else site.taken=o
+  }
+ }
+ o.launcher=!sniper&&!o.chief&&(o.street?i%10===4:[4,10,17].includes(i));
+ o.primary=o.roof?5:o.chief?6:groundSlots[(i+crew*3)%groundSlots.length];
+ o.gun=o.launcher?7:o.primary;
+ o.walking=false
+}
+function releaseRoofs(w){
+ for(const o of w.units)if(o.roof?.taken===o)o.roof.taken=null
+}
+function lostRoof(o){
+ if(!o.roof?.house.broken)return;
+ if(!o.dead){
+  o.target=null;o.hp=0;o.dead=.001;
+  if(o.fighter)pointFor(o)
+ }
+ const {roof}=o,n=roof.house.fall;
+ if(n){
+  const drop=roof.y*n.t*n.t;
+  o.height=roof.y-drop;o.x=roof.x-n.x*drop*.37;o.z=roof.z-n.z*drop*.37
+ }
+}
+function shotLevel(o){return (o.height||0)+(o.height?.79:1.38)}
+function aimLevel(o){return (o.height||0)+(o.height?.68:(o.vehicle||o.patrol ? .93 : 1.18))}
+function aimGun(o,t){
+ o.aimTilt=t?atan2(aimLevel(t)-shotLevel(o),max(.1,hypot(o.x-t.x,o.z-t.z))):0;
+ if(o.primary)o.gun=o.launcher&&!o.ride&&(!t||launcherTarget(o,t))?7:o.primary
+}
+function weaponRange(o){
+ return max(o.escort?47:0,squadGuns[o.primary||3].reach)
+}
+function launcherTarget(o,t){
+ if(!o.launcher||o.ride)return false;
+ const v=t.patrol?t:t.vehicle;
+ if(!v||v.damage?.hp===0||t.patrol&&(!v.route||v.driverHP===0))return false;
+ const d=(o.x-v.x)**2+(o.z-v.z)**2;
+ return d>13**2&&d<squadGuns[7].reach**2
+}
+function battleVehicle(w,o){
+ if(!o.launcher)return null;
+ const enemy=w.teams[1-o.team];
+ let best=Infinity,car=null;
+ for(const v of streetsAI.cars.concat(support.cars)){
+  if(v.crew!==enemy||!launcherTarget(o,v))continue;
+  const d=hypot(o.x-v.x,o.z-v.z);
+  if(d<best&&clearShot(o,v)){best=d;car=v}
+ }
+ return car
+}
+// Dispatch existing distant patrols to local loops, without adding scoring units.
+function sendPatrols(w){
+ const s=w.sector;
+ if(!s.loops.length)return;
+ for(const crew of w.teams){
+  const cars=streetsAI.cars.filter(v=>v.crew===crew&&streetAlive(v)&&!v.slide&&!v.rejoin);
+  if(cars.some(v=>sectorAt(v.x,v.z)===s))continue;
+  const v=cars.find(v=>!(v.sortie>streetsAI.clock)&&!(coop?coop.near(v,230):hypot(v.x-here()[0],v.z-here()[1])<230));
+  if(!v)continue;
+  const g=w.units.filter(o=>o.launcher&&w.teams[o.team]!==crew);
+  let best=Infinity,post;
+  for(const path of s.loops)for(let d=8;d<path.length-4;d+=16){
+   const p=pose(path,d);
+   if(fleet.some(t=>t!==v&&hypot(t.x-p.x,t.z-p.z)<15)||w.units.some(o=>hypot(o.x-p.x,o.z-p.z)<6))continue;
+   if(w.automatic&&(coop?coop.near(p,100):hypot(p.x-here()[0],p.z-here()[1])<100))continue;
+   const rank=min(...g.map(o=>abs(hypot(p.x-o.x,p.z-o.z)-48)));
+   if(rank<best){best=rank;post={...p,route:path,distance:d,previousDistance:d}}
+  }
+  if(post)Object.assign(v,post,{sortie:streetsAI.clock+145,speed:5,wait:0,target:null})
+ }
+}
+function npcLaunch(o,t){
+ const v=t.patrol?t:t.vehicle,from=V(o.x,shotLevel(o),o.z);
+ const delta=V(v.x,v.model.height*.54,v.z).sub(from);
+ delta.addScaledVector(driveVelocity(v),min(1.3,delta.length()/57));
+ launchGrenade(from,delta,gear[7],{crew:o.street?o.crew:o.match.teams[o.team]});
+ streetsAI.launches++;
+ o.lastFire=streetsAI.clock
+}
+
+'use strict';
 // A district owns the road, not the car. A change of owner causes patrols to redeploy.
-const streetsAI={cars:[],foot:[],active:[],clock:0,turn:0,shots:0,contacts:[],fights:new Map(),driveBy:14,vehicleShots:0,carDuels:0,raidDelay:38,raids:0,notice:'',step:0};
+const streetsAI={cars:[],foot:[],active:[],clock:0,turn:0,launches:0,shots:0,contacts:[],fights:new Map(),driveBy:14,vehicleShots:0,carDuels:0,raidDelay:38,raids:0,notice:'',step:0};
 const borders=sectors.map(s=>sectors.filter(t=>{
  const dx=abs(s.x-t.x),dz=abs(s.z-t.z),d=(s.size+t.size)/2;
  return abs(max(dx,dz)-d)<.01&&min(dx,dz)<d-.01
@@ -4297,9 +4491,9 @@ function boardPatrol(v){
 function borderRun(x,z){
  const ai=streetsAI,choices=[];
  for(const a of ai.cars){
-  if(!streetAlive(a)||a.sortie||hypot(a.x-x,a.z-z)<225||a.target)continue;
+  if(!streetAlive(a)||a.sortie>ai.clock||hypot(a.x-x,a.z-z)<225||a.target)continue;
   for(const b of ai.cars){
-   if(!streetAlive(b)||b.sortie||b.crew===a.crew||hypot(b.x-x,b.z-z)<250)continue;
+   if(!streetAlive(b)||b.sortie>ai.clock||b.crew===a.crew||hypot(b.x-x,b.z-z)<250)continue;
    if(!borders[b.route.area.id].some(s=>s.owner===a.crew))continue;
    if(ai.cars.some(c=>c.route===b.route&&c!==b))continue;
    choices.push([a,b])
@@ -4325,6 +4519,7 @@ for(const s of sectors){
 function refreshPosts(){
  for(const g of crews){
   const local=sectors.filter(s=>s.owner===g.id);
+  g.lookouts=local.flatMap(s=>s.roofs);
   g.posts=local.flatMap(s=>s.walks);
   g.border=local.flatMap(s=>borders[s.id]).filter(s=>s.owner!==g.id&&s.walks.length)
  }
@@ -4346,7 +4541,8 @@ function duty(o,guard=-1){
  }
  const [a,b]=points,t=rand();
  Object.assign(o,{points,post,x:mix(a[0],b[0],t),z:mix(a[1],b[1],t),next:rand()<.5?0:1,dead:0,hp:100,
-  target:null,anger:0,hurt:0,walk:false,wait:rand()*1.5,stuck:0,shotAt:streetsAI.clock+2+rand()*5})
+  target:null,anger:0,hurt:0,walk:false,wait:rand()*1.5,stuck:0,shotAt:streetsAI.clock+2+rand()*5});
+ setRole(o)
 }
 for(const g of crews){
  const count=900-2*streetsAI.cars.filter(v=>v.crew===g.id).length;
@@ -4357,6 +4553,7 @@ for(const g of crews){
 }
 function streetWalk(o,dt,visible){
  o.wait-=dt;o.walking=false;
+ if(o.roof)return;
  if(o.wait>0)return;
  const [x,z]=o.points[o.next],dx=x-o.x,dz=z-o.z,d=hypot(dx,dz);
  if(d<.21||o.stuck>2.5){o.next=1-o.next;o.wait=.4+rand()*2;o.stuck=0;return}
@@ -4374,19 +4571,22 @@ function streetFire(o,t){
  const ai=streetsAI;
  if(o.shotAt>ai.clock||o.patrol&&o.passengerHP===0)return;
  const d=hypot(o.x-t.x,o.z-t.z);
- if(d>(o.escort?47:39)){o.target=null;return}
- o.shotAt=ai.clock+1.35+rand()*2.2;
- const hit=rand()<(t.leader?(t.vehicle?.58:.36):o.escort?.67:o.patrol?.36:.51)-d*.005;
+ const launch=launcherTarget(o,t);
+ const spec=squadGuns[launch?7:o.primary||3];
+ if(!launch&&d>weaponRange(o)){o.target=null;return}
+ o.shotAt=ai.clock+(1.35+rand()*2.2)*spec.delay;
+ const hit=!launch&&rand()<spec.accuracy+(t.leader?(t.vehicle?.07:-.15):o.escort?.16:o.patrol?-.15:0)-d*(o.roof?.002:.005);
  if(t.leader){
   posse.threat=o;posse.threatUntil=ai.clock+7
  }
- const [x,z]=here(),near=!campaign.war&&(coop?coop.near(o,92):hypot(o.x-x,o.z-z)<92);
+ const [x,z]=here(),near=!campaign.war&&(coop?coop.near(o,135):hypot(o.x-x,o.z-z)<135);
  o.lastFire=ai.clock;
  const sector=sectorAt(t.x,t.z);
  if(sector)ai.fights.set(sector.id,{x:t.x,z:t.z,time:ai.clock});
- if(near){
+ if(launch)npcLaunch(o,t);
+ else if(near){
   const a=atan2(t.x-o.x,o.z-t.z),off=o.patrol||o.ride?1.13:.76;
-  tracer(V(o.x+sin(a)*off,1.35,o.z-cos(a)*off),V(t.x+(hit?0:1.55),hit?1.18:.21,t.z),false);
+  tracer(V(o.x+sin(a)*off,shotLevel(o),o.z-cos(a)*off),V(t.x+(hit?0:1.55),aimLevel(t)-(hit?0:.97),t.z),false);
   if(ai.sound<=ai.clock){effect('volley');ai.sound=ai.clock+.23;alertPeople(o.x,o.z,31,3)}
  }
  ai.shots++;
@@ -4394,12 +4594,12 @@ function streetFire(o,t){
  if(ai.contacts.length<150)ai.contacts.push([o.crew,t.crew,t.x,t.z]);
  if(hit){
   if(t.leader){
-   if(coop)coop.streetHit(t);
-   else if(drive)damageCar(current,7,V(cx,1,cz));
-   else injurePlayer(11)
-  }else if(t.patrol){damageCar(t,10,V(t.x,1,t.z));t.caution=2}
+   if(coop)coop.streetHit(t,spec.power);
+   else if(drive)damageCar(current,spec.power*.32,V(cx,1,cz));
+   else injurePlayer(spec.power*.48)
+  }else if(t.patrol){damageCar(t,spec.power*.44,V(t.x,1,t.z));t.caution=2}
   else{
-   t.hp=max(0,t.hp-24);t.hurt=.23;
+   t.hp=max(0,t.hp-spec.power);t.hurt=.23;
    if(!t.hp){t.dead=.001;t.target=null}
   }
  }
@@ -4408,7 +4608,7 @@ function streetThink(){
  const ai=streetsAI,bins=new Map();
  function add(o){
   if(!streetAlive(o))return;
-  const key=Math.floor(o.x/40)*1000+Math.floor(o.z/40);o.bin=key;
+  const key=Math.floor(o.x/48)*1000+Math.floor(o.z/48);o.bin=key;
   let bin=bins.get(key);
   if(!bin){bin={teams:0,list:[]};bins.set(key,bin)}
   bin.teams|=1<<o.crew;bin.list.push(o)
@@ -4422,8 +4622,9 @@ function streetThink(){
   if(o.leader||o.backup&&o.patrol||!streetAlive(o))continue;
   const previous=o.target;
   const candidates=[];
-  const maxRange=o.escort?47:39;
-  const span=o.escort?2:1;
+  const reach=weaponRange(o);
+  const maxRange=o.launcher&&!o.ride?max(reach,squadGuns[7].reach):reach;
+  const span=Math.ceil(maxRange/48);
   for(let i=-span;i<=span;i++)for(let j=-span;j<=span;j++){
    const bin=bins.get(o.bin+1000*i+j);
    if(!bin||bin.teams===(1<<o.crew))continue;
@@ -4432,7 +4633,9 @@ function streetThink(){
     // Never let an invisible pedestrian damage the player.
     if(p.leader&&!o.patrol&&!o.actor&&!o.ride)continue;
     const d=(p.x-o.x)**2+(p.z-o.z)**2;
-    if(d<maxRange*maxRange)candidates.push({target:p,rank:streetPriority(o,p,d)})
+    if(d>=maxRange*maxRange)continue;
+    const vehicle=launcherTarget(o,p);
+    if(vehicle||d<reach*reach)candidates.push({target:p,rank:vehicle?d-18000:streetPriority(o,p,d)})
    }
   }
   candidates.sort((a,b)=>a.rank-b.rank);
@@ -4441,7 +4644,7 @@ function streetThink(){
    const q=candidate.target;
    if(q===previous&&o.shotAt>ai.clock||clearShot(o,q)){t=q;break}
   }
-  o.target=t;
+  o.target=t;aimGun(o,t);
   if(!t)continue;
   if(o.patrol)o.caution=1;
   streetFire(o,t)
@@ -4458,6 +4661,7 @@ function streetStep(dt,x,z){
   ai.step-=.5;ai.turn=1-ai.turn;
   for(let i=ai.turn;i<ai.foot.length;i+=2){
    const o=ai.foot[i];
+   lostRoof(o);
    if(o.actor||o.motion||o.escort||o.backup)continue;
    if(!o.dead&&o.post&&o.post.owner!==o.crew&&o.number%17&&rand()<.035&&hypot(o.x-x,o.z-z)>130)duty(o);
    if(o.dead){
@@ -4481,6 +4685,7 @@ function streetStep(dt,x,z){
  for(const o of ai.active)if(!o.motion&&!seen.includes(o))releaseFighter(o);
  ai.active=seen;
  for(const o of seen){
+  lostRoof(o);
   if(!o.actor)o.actor=recruit(crews[o.crew],o.style,o.chief);
   o.hurt=max(0,o.hurt-dt);
   if(o.dead)o.dead+=dt;
@@ -4539,12 +4744,14 @@ function raidNotice(){
  el.innerHTML='<strong>'+line+'</strong><span>Противник · '+crews[w.teams[1-i]].name+'</span><span>Мы '+w.score[i]+' — '+w.score[1-i]+(campaign.war?'':'　<kbd>B</kbd> В бой')+'</span>'
 }
 function finishRaid(w){
+ releaseRoofs(w);
  for(const o of w.units)releaseFighter(o);
  w.sector.owner=w.teams[w.done];
  campaign.raid=null;streetsAI.raidDelay=42+Math.random()*38;
  refreshPosts();saveDistricts();raidNotice()
 }
 function campaignStep(dt,x,z){
+ advanceGrenades(dt,streetsAI);
  streetStep(dt,x,z);
  const ai=streetsAI,w=campaign.raid;
  if(!w){
@@ -4807,7 +5014,7 @@ function callSupport(){
  if(a.cars.length){toast('Подкрепление уже вызвано');return}
  if(time<a.ready){toast('Следующий вызов через '+Math.ceil(a.ready-time)+' с');return}
  const g=crews[campaign.team],goal=here();
- const people=streetsAI.foot.filter(o=>o.crew===g.id&&!o.escort&&!o.dead&&!o.motion&&!o.actor&&o.guard<0&&!o.temporary&&!o.target&&o.hp>0);
+ const people=streetsAI.foot.filter(o=>o.crew===g.id&&!o.roof&&!o.escort&&!o.dead&&!o.motion&&!o.actor&&o.guard<0&&!o.temporary&&!o.target&&o.hp>0);
  const range=o=>(o.x-g.x)**2+(o.z-g.z)**2;
  people.sort((a,b)=>range(a)-range(b));
  if(people.length<6){toast('На базе пока нет свободных бойцов');return}
@@ -5594,7 +5801,7 @@ coop={
   }
  },
  exposed:o=>members.includes(o.member)&&!campaign.war&&o.member.combat.hp>0&&streetsAI.clock>o.member.safe,
- streetHit(t){if(t.vehicle)damageCar(t.vehicle,7,V(t.x,1,t.z));else hurt(t.member,11)},
+ streetHit(t,power){if(t.vehicle)damageCar(t.vehicle,power*.32,V(t.x,1,t.z));else hurt(t.member,power*.48)},
  collision(v,n){for(const p of who(v))hurt(p,n)},
  blast(v,calc){for(const p of members){const a=locationOf(p);hurt(p,a===v?125:calc(a.x,a.z))}},
  destination(){const o=locationOf(members.includes(caller)?caller:members[0]);return [o.x,o.z]}
@@ -5641,7 +5848,7 @@ function seat(p){
 }
 function enlist(p){
  const w=campaign.war,lead=members.find(t=>t.unit&&!t.unit.dead);
- const options=w.units.filter(o=>!o.team&&!o.player);
+ const options=w.units.filter(o=>!o.team&&!o.player&&!o.roof&&!o.launcher);
  const unit=options.find(o=>!o.dead&&!carAt(o.x,o.z,.5))||options[0];
  releaseFighter(unit);unit.player=true;unit.member=p;p.unit=unit;p.mine=0;
  unit.dead=0;unit.hp=100;unit.counted=false;unit.immune=3;
@@ -5672,6 +5879,7 @@ function finishFight(w,win){
   restoreBot(p);use(p);combat.respawn=0;lowerHands();refill();p.snap++
  }
  w.hero=null;campaign.war=null;
+ if(campaign.raid!==w||win!==null)releaseRoofs(w);
  if(win!==null){w.sector.owner=w.teams[win];refreshPosts()}
  if(campaign.raid===w&&win!==null)finishRaid(w);
  for(const o of w.units)releaseFighter(o);
@@ -5810,7 +6018,7 @@ function snapshot(){
  function addPerson(o,kind){
   if(o.player||!o.actor||o.ride||o.dead>5)return;
   const crew=o.fighter?o.match.teams[o.team]:o.crew;
-  people.push([o.net??(o.net=++netId),kind,crew??-1,o.fighter?o.spawn.i%5:o.style,o.age,q(o.x),q(o.z),q(o.angle),q(o.phase),q(o.dead),q(o.hurt),+!!o.walking,+!!o.backup,+!!o.chief])
+  people.push([o.net??(o.net=++netId),kind,crew??-1,o.fighter?o.spawn.i%5:o.style,o.age,q(o.x),q(o.z),q(o.angle),q(o.phase),q(o.dead),q(o.hurt),+!!o.walking,+!!o.backup,+!!o.chief,o.gun||0,q(o.height),q(o.aimTilt),+(streetsAI.clock-o.lastFire<.16)])
  }
  for(const o of residents)if(o.actor)addPerson(o,0);
  for(const o of streetsAI.active)addPerson(o,1);

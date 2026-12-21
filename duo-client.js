@@ -160,7 +160,7 @@ seatDriver=v=>{
 };
 function updatePeople(s){
  const seen=new Set();streetsAI.active=[];
- for(const [id,kind,crew,style,age,x,z,angle,phase,dead,hurt,walk,backup,chief] of s.people){
+ for(const [id,kind,crew,style,age,x,z,angle,phase,dead,hurt,walk,backup,chief,gun,height,aimTilt,firing] of s.people){
   seen.add(id);let o=net.people.get(id);
   if(!o){
    o={kind,crew:crew<0?undefined:crew,style,age,street:kind===1};
@@ -168,7 +168,7 @@ function updatePeople(s){
    net.people.set(id,o)
   }
   o.walk=walk||o.phase!==phase;
-  Object.assign(o,{phase,dead,hurt,backup,team:crew===s.team?0:1});target(o,x,z,angle);
+  Object.assign(o,{phase,dead,hurt,backup,gun,height,aimTilt,firing,team:crew===s.team?0:1});target(o,x,z,angle);
   if(o.street)streetsAI.active.push(o);
   if(kind===2&&campaign.war)campaign.war.units.push(o)
  }
