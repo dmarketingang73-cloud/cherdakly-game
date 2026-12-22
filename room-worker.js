@@ -55,6 +55,71 @@ GEO.bounds=[-11000,-6470,2250,2650];
 GEO.roads.push(...WEST.roads);
 GEO.buildings.push(...WEST.homes);
 GEO.zones.push([354007890,'water',WEST.water]);
+// Fictional extensions of the western district. Keep existing OSM indices intact.
+const departments=[
+ {id:7,x:-10080,z:-3370,name:'Военно-воздушные силы',tag:'ВВС',count:300,color:'#77d9fb',paint:0x42678a,guns:[8,3,8,2,5]},
+ {id:8,x:-8050,z:-2740,name:'Сухопутные войска',tag:'СВ',count:300,color:'#afdb62',paint:0x596739,guns:[3,3,8,4,5]},
+ {id:9,x:-8980,z:-410,name:'Полиция',tag:'ППС',count:200,color:'#5893ff',paint:0x1d3962,guns:[2,4,8,2,3]}
+];
+const onBase=(x,z)=>departments.some(b=>abs(x-b.x)<158&&abs(z-b.z)<98);
+const cityNorth=[-10840,-2970],citySouth=[-10840,-740],junction=[-9499.3,-740],stationExit=[-8980,-225];
+const northArc=[cityNorth,[-10080,-2970],[-9240,-2970],WEST.routes[8][0]];
+const southArc=[citySouth,junction,WEST.routes[3].at(-1)];
+const stationWest=[stationExit,[-9499.3,-225],junction],stationEast=[stationExit,[-8580,-225],WEST.routes[2][0]];
+const groundLink=[[-8050,-2630],[-8050,-2360],WEST.routes[9][0]];
+function avenue(name,path){GEO.roads.push(['secondary',name,false,'asphalt',path])}
+avenue('Северный бульвар',northArc);
+avenue('Западная объездная',[cityNorth,citySouth]);
+avenue('Южный бульвар',southArc);
+avenue('улица Связистов',stationWest);avenue('Восточный выезд',stationEast);
+avenue('Аэродромная улица',[[-10080,-3278],[-10080,-2970],[-10080,-2680]]);
+avenue('Гвардейская улица',[[-8050,-2648],...groundLink.slice(1)]);
+avenue('проезд Полиции',[[-8980,-318],stationExit]);
+avenue('улица Лётчиков',[[-10840,-2680],[-9280,-2680]]);
+avenue('улица Строителей',[[-10840,-440],[-9499.3,-440]]);
+for(const x of [-10460,-9670])avenue('Северный проезд',[[x,-2970],[x,-2680]]);
+for(const x of [-10460,-9980])avenue('Южный проезд',[[x,-740],[x,-440]]);
+let districtId=9200000000;
+for(const [north,roads] of [[-2970,[-10840,-10460,-10080,-9670,-9280]],[-740,[-10840,-10460,-9980,-9499.3]]]){
+ for(let i=1;i<roads.length;i++){
+  const n=Math.floor((roads[i]-roads[i-1])/78);
+  for(let j=0;j<n;j++)for(const dz of [47,150,242]){
+   const x=Math.round(roads[i-1]+(j+.5)*(roads[i]-roads[i-1])/n),z=north+dz;
+   const store=dz===150&&(j+i)%2,w=store?26:21,d=store?15:10;
+   GEO.buildings.push([districtId++,store?'retail':'apartments',store?2:5+(i+j+dz)%6,'','',[[x-w,z-d],[x+w,z-d],[x+w,z+d],[x-w,z+d]]])
+  }
+ }
+}
+// One industrial district and one battle arena in each town.
+const districts=[
+ ['Чердаклы',-3100,-780,4,120,[[-2087.22,-791.26]],'Западный завод'],
+ ['Енганаево',-460,-5430,3,60,[[134.46,-5417.55]],'Складской двор'],
+ ['Мирный',-5600,-760,3,60,[[-5230,-925],[-5389.1,-1040]],'Торговый ряд'],
+ ['Архангельское',-8280,-4330,3,60,[[-7930.4,-4620]],'Лесокомбинат'],
+ ['Новый город',-9980,-110,7,200,[[-9499.3,-110],stationWest[1]],'Южный терминал']
+].map(([name,x,z,rows,staff,link,arena],id)=>({name,x,z,rows,staff,link,arena,id,
+  office:id===4?departments[2]:{x:x+210,z:z-38,id:9,tag:'ППС',paint:0x1d3962,count:staff}}));
+const businesses=[],businessTypes=['Завод','Мебельная фабрика','Склад','Магазин','Ларёк','Автосервис','Пекарня','Кафе','АЗС','Строймаркет'];
+const tradeNames=['Волга','Маяк','Восток','Факел','Заря','Орбита','Спутник','Парус','Каскад','Вектор'];
+for(const d of districts){
+ const {x,z,rows,id}=d;
+ d.ring=[[x-320,z],[x+320,z],[x+320,z+68*rows],[x-320,z+68*rows],[x-320,z]];
+ avenue('Промышленная улица',d.ring);avenue('Заводское шоссе',[d.ring[1],...d.link]);
+ avenue('Фабричная улица',[[x,z],[x,z+68*rows]]);
+ for(let j=0;j<rows;j++){
+  if(j)avenue('Торговый проезд '+j,[[x-320,z+j*68],[x+320,z+j*68]]);
+  for(let i=0;i<10;i++){
+   const type=(i+3*j+id)%10,num=businesses.length;
+   businesses.push({num,d,type,x:x-270+60*i,z:z+j*68+28,
+    name:businessTypes[type]+' «'+tradeNames[(j*3+type+id)%10]+'»',profit:[850,740,380,320,120,460,260,300,620,510][type],
+    owner:(i+j*3+id)%7})
+  }
+ }
+ d.battle={x:x+(id%3-1)*120,z:z+(id===4?242:106),size:170,roofs:[],loops:[]}
+}
+function reservedLand(x,z){
+ return onBase(x,z)||districts.some(d=>abs(x-d.x)<330&&z>d.z-70&&z<d.z+d.rows*68+10)
+}
 const bounds=GEO.bounds,grid=new Map(),cell=25;
 function index(x,z){return Math.floor(x/cell)*10000+Math.floor(z/cell)}
 function register(shape,x,z,X,Z){
@@ -628,6 +693,7 @@ function inBankGarden(x,z){
  return abs(dx*.577+dz*.817)<10.3&&abs(-dx*.817+dz*.577-11.6)<11.5
 }
 function tree(x,z,H=7,pop=false){
+ if(reservedLand(x,z))return;
  if((x>385&&x<550&&z>1384&&z<1500)||railNear(x,z)||(x>139&&x<174&&z<-750&&z>-789)||(x>18&&x<50&&z>13&&z<32)||blocked(x,z,.85)||hypot(x,z)<29||x>115&&x<245&&z<-198&&z>-363)return;
  // Keep the forecourt in front of the shops clear on the southeast side.
  if(x>980&&x<1086&&z>-5270&&z<-5150&&(x-1000)*.79+(z+5207)*.61>0){rand();rand();rand();return}
@@ -802,6 +868,7 @@ for(let i=0;i<7;i++)tree(-55+i*5,-17-rand()*3,7+rand()*5);
 cable(-32,15,-59,21,0);mast(-59,21,PI);
 const parking=[];
 function parked(x,z,a){
+ if(reservedLand(x,z))return;
  if(blocked(x,z,2.4)||nearest(x,z)[0]<6.7)return;
  if(parking.some(p=>hypot(p.x-x,p.z-z)<5.5))return;
  parking.push({x,z,yaw:-a})
@@ -1034,6 +1101,120 @@ function villageLandscape(){
  seed=saved;finish()
 }
 villageLandscape();
+function premises(x,z,w,d,h,c,accent,sign,industrial=false){
+ const front=z+d/2,glass=0x304554;
+ block(slab(x,z,w,d),h,'house',170);
+ box(x,h/2,z,w,h,d,c);
+ box(x,h,z,w+.6,.42,d+.6,accent);
+ box(x,h*.68,front+.05,w,.34,.15,accent);
+ for(let i=1;i<=Math.floor(w/4);i++){
+  const a=x-w/2+(i-.5)*w/Math.floor(w/4);
+  if(abs(a-x)<2.4)continue;
+  for(let y=2.2;y<h-1;y+=3.4)box(a,y,front+.09,2.1,1.35,.18,glass)
+ }
+ box(x,1.48,front+.12,industrial?5:2.1,2.96,.21,industrial?0x728089:glass);
+ box(x,3.07,front+.58,min(w,6),.21,1.36,accent);
+ if(sign)label(sign,x,h-.79,front+.19,min(w,14),1.31,0,'#'+accent.toString(16).padStart(6,'0'));
+ buildingPart=null
+}
+function drawBusiness({num,x,z,type,name}){
+ const c=[0x963c2b,0x836135,0x485166,0x1e755a,0xd95122,0x275286,0x9f4f1b,0x912a4f,0x186754,0x345487][type];
+ const w=[41,39,36,22,7,26,17,16,19,32][type],h=[11,9,7,5,4,6,5,5,5,7][type],deep=type<=2?24:13;
+ flat(x,z+6,53,56,0,.012,0x94948b);
+ flat(x,z+34,15,12,0,.014,0x777878);
+ premises(x,z-5,w,deep,h,type<3?0xb7b2a1:0xefe1c9,c,name,type<3||type===5);
+ if(type===8){
+  // Separate forecourt, fuel islands, shop and price pylon.
+  box(x,5.25,z+19,34,.72,13,c);box(x,4.84,z+19,34,.18,13,0xffdd8a);
+  for(const a of [-12,0,12]){
+   block(slab(x+a,z+19,1.6,6),4.8);
+   box(x+a,.14,z+19,1.6,.24,6,0xdfd7bd);box(x+a,2.47,z+19,.52,4.9,.52,0xc0caca);
+   for(const k of [-2,2]){
+    box(x+a,1.1,z+19+k,1,1.9,1.1,0xf5ebda);box(x+a,.64,z+19+k,1.05,1,1.14,c);
+    box(x+a,1.64,z+19+k,1.07,.42,.71,0x233640)
+   }
+  }
+  box(x+21,3,z+25,3,6,.45,c);pole(x+21,z+25,1.55);
+  for(const [j,t] of ['АЗС','92','95','ДТ'].entries())label(t,x+21,5.3-j*1.14,z+25.25,2.6,.92,0,'#186754');
+  label('92    •    95    •    ДТ',x,5.27,z+25.54,10,.63,0,'#186754')
+ }else if(type<=2){
+  if(type===0)for(let k of [-14,-8]){
+   box(x+k,13,z-8,2.6,26,2.6,0xa44e39);
+   for(let i=0;i<3;i++)box(x+k,24-i*3,z-8,2.7,1.44,2.7,0xf2ebe1)
+  }
+  for(const k of [-15,15]){
+   block(slab(x+k,z+17,10,5),2.6);
+   box(x+k,1.3,z+17,10,2.6,5,type===1?0xc68a4d:k>0?0x587082:0x98472a);
+   for(let j=0;j<4;j++)box(x+k, .35+.6*j,z+19.52,10,.09,.11,0x524535)
+  }
+ }else{
+  for(const k of [-12,-6,6,12])flat(x+k,z+19,.16,7,0,.031,0xf8ebc9);
+  if(type===5)for(const k of [-8,8])box(x+k,1.58,z+1.68,5,3.1,.2,0x586673)
+ }
+}
+function drawCompound(b){
+ const {x,z,id,paint}=b,police=id===9,air=id===7,cream=0xe0d6bf;
+ const solidBox=(a,t,w,d,h,c)=>{block(slab(x+a,z+t,w,d),h);box(x+a,h/2,z+t,w,h,d,c)};
+ flat(x,z,300,180,0,.008,0x878a80);
+ flat(x,z+13,17,156,0,.021,0x595c5e);
+ for(const side of [-1,1]){
+  solidBox(150*side,0,.6,180,2.6,paint);
+  solidBox(80*side,90,140,.7,2.5,paint);
+  solidBox(10*side,89,1,2,6,0x344351);
+  solidBox(16*side,81,8,7,3.3,cream);
+  box(x+16*side,2.35,z+84.6,7,1,.25,0x243b51);
+  for(const a of [54,123]){
+   solidBox(a*side,83,4,4,10,0x8b8b7b);
+   box(x+a*side,10,z+83,6,2.2,6,0x304157);box(x+a*side,11.3,z+83,7,.6,7,paint)
+  }
+  for(let i=0;i<7;i++)flat(x+side*7,z+5+12*i,.22,6,0,.04,0xffdd90);
+  premises(x+117*side,z-9,35,25,10,cream,paint,police?'ГАРАЖ':'КАЗАРМА');
+  premises(x+121*side,z+45,27,17,7,cream,paint,'СВЯЗЬ');
+  for(let i=0;i<5;i++)flat(x+side*(23+i*6),z+64,.14,9,0,.034,cream)
+ }
+ solidBox(0,-90,300,.7,2.5,paint);
+ box(x,5.9,z+89,23,2.35,1,paint);
+ label(air?'ВВС  •  АЭРОДРОМ':police?'ПОЛИЦИЯ  •  02':'СУХОПУТНЫЕ ВОЙСКА',x,5.9,z+89.55,21,2.05,0,air?'#214a70':police?'#172e56':'#394526');
+ for(const k of [-1,1]){
+  box(x+23*k,6,z+88,.16,12,.16,0x5d686d);
+  for(let j=0;j<3;j++)box(x+23*k+1.6,11.7-.58*j,z+88,3.2,.58,.1,[0xffffff,0x31519f,0xbe3533][j])
+ }
+ premises(x,z-71,48,20,air?16:police?14:10,cream,paint,police?'УПРАВЛЕНИЕ МВД':air?'ДИСПЕТЧЕРСКАЯ':'ШТАБ');
+ for(const a of [-89,89]){
+  premises(x+a,z-70,65,23,11,0xb7bdba,paint,air?'АНГАР':police?'АВТОПАРК':'АРСЕНАЛ',true);
+  if(air)for(const k of [-1,1]){
+   const X=x+a+21*k,Z=z+54;
+   disk(X,Z,12,.031,0xf9df94);disk(X,Z,11,.036,0x505962);
+   for(const u of [-2,2])flat(X+u,Z,1,8,0,.04,cream);
+   flat(X,Z,4,1,0,.04,cream);
+   block(slab(X,Z,2.9,7),3.7)
+  }
+ }
+ if(air){
+  flat(x,z-43,285,22,0,.04,0x444953);
+  for(let i=-11;i<=11;i++)flat(x+12*i,z-43,6,.48,0,.05,cream);
+  for(const s of [-1,1])for(let i=-3;i<=3;i++)flat(x+132*s,z-43+i*2.5,10,1,0,.05,cream);
+  box(x,16,z-71,22,4,19,0x344e62);box(x,18.3,z-71,24,.6,21,paint);
+  beam([x,18,z-71],[x,25,z-71],.29,0x414955);box(x,25,z-71,10,1.8,.7,cream,.46)
+ }else if(!police){
+  for(const a of [-92,-77,-62,62,77,92]){
+   const X=x+a,Z=z+58;
+   solidBox(a,58,4.3,7.3,1.7,0x555d34);
+   for(const s of [-1,1])box(X+2*s,.68,Z,.91,1.3,7.6,0x242724);
+   box(X,2.1,Z,3.52,1.4,4.15,0x72784c,.22);
+   beam([X,2.3,Z],[X+1.7,2.6,Z+7.5],.21,0x39402a,7)
+  }
+ }
+}
+for(const b of departments)drawCompound(b);
+for(const d of districts.slice(0,4)){
+ const {x,z}=d.office;
+ flat(x,z+9,98,54,0,.015,0x858585);
+ premises(x,z-5,38,21,10,0xd3d9d5,0x214675,'ПОЛИЦИЯ • '+d.name);
+ for(const side of [-1,1])box(x+side*17,2.41,z+5.9,.46,4.8,.35,0x3064ac)
+}
+for(const b of businesses)drawBusiness(b);
+
 
 // Two fictional meeting places. Painted timber galleries on the west side,
 // a brick motor workshop with a water tower on the east side.
@@ -1387,6 +1568,48 @@ const models=[
  mass:vehicleMassKg[id],inertia:vehicleMassKg[id]*(length*length+width*width)/12,
  awd:['long','suv','box','short'].includes(shape),half:length/2+(shape==='box'?.24:.04),side:width/2+.045
 }));
+const serviceModels=[14,17,0].map((base,j)=>({...models[base],base,id:100+j,
+ name:['ВВС · Аэродромный внедорожник','СВ · Броневик','Полиция · Патруль'][j],paint:[0x50687c,0x59613d,0xf6f6eb][j]}));
+function serviceTrim(root,m){
+ const trim=group(root),police=m.id===102;
+ for(const s of [-1,1]){
+  part(trim,police?0x1858b1:0x303a34,s*(m.side-.052),.8,0,.068,.23,2.7);
+  if(police){
+   const stripe=label('ПОЛИЦИЯ',s*(m.side-.013),.801,0,1.42,.19,s<0?PI/2:-PI/2,'#1858b1','#ffffff',trim);
+   stripe.rotation.y=s*PI/2
+  }else for(let j=0;j<3;j++)part(trim,m.id===100?0x9ca8a7:0x958c59,s*m.side,.83,.94-j*.82,.045,.31,.32)
+ }
+ part(trim,0x23282c,0,m.height+.04,0,1.41,.072,.46);
+ if(police){
+  for(const s of [-1,1]){
+   const light=part(trim,s===1?0x2175fd:0xfe2818,s*.39,m.height+.14,0,.59,.17,.35);
+   light.name=s===1?'beaconB':'beaconR';
+   light.material=new T.MeshBasicMaterial({color:s===1?0x2175ff:0xff2218})
+  }
+ }else{
+  part(trim,m.paint,0,m.height+.23,0,1.2,.36,.83);
+  if(m.id===101)part(trim,0x34362a,0,m.height+.34,-.81,.12,.13,1.62);
+  else part(trim,0xffac27,0,m.height+.44,0,1.1,.12,.31);
+  part(trim,0x252731,-.69,m.height+.56,.61,.048,1.26,.048)
+ }
+ return root
+}
+const baseAircraft=[];
+function airfieldView(x,z){
+ const b=departments[0],near=hypot(x-b.x,z-b.z)<350;
+ if(near&&!baseAircraft.length){
+  for(const offset of [-110,-68,68,110]){
+   const a=helicopter();a.root.position.set(b.x+offset,.08,b.z+54);a.root.rotation.y=PI;
+   baseAircraft.push(a)
+  }
+  baseAircraft.push(helicopter())
+ }
+ for(const a of baseAircraft)a.root.visible=near;
+ if(!near)return;
+ const t=streetsAI.clock*.16,a=baseAircraft[4];
+ a.root.position.set(b.x+115*cos(t),36+4*sin(2*t),b.z-15+83*sin(t));
+ a.root.rotation.set(-.08,t+PI,.16,'YXZ');a.rotor.rotation.y=t*140;a.tail.rotation.x=t*185
+}
 const carCache=new Map(),alu=0xc4c8cb,rubber=0x171820,ink=0x0d111a;
 const hullMaterial=new T.MeshPhongMaterial({vertexColors:true,side:T.DoubleSide,flatShading:true,shininess:30,specular:0x242020});
 const lampMaterial=new T.MeshBasicMaterial({color:0xff2e18});
@@ -1473,23 +1696,23 @@ function cabin(m,h,roof,front){
 function seatDriver(v){
  const driver=v.visual.getObjectByName('driver');
  const player=current===v&&drive;
- driver.visible=!!v.route||player;
+ driver.visible=!!v.route&&!v.unloaded||player;
  const passenger=v.visual.getObjectByName('passenger');
- passenger.visible=!!v.route&&(v.patrol||v.id%3===0);
+ passenger.visible=!!v.route&&!v.unloaded&&(v.service||v.patrol||v.id%3===0);
  for(const [seat,hp] of [[driver,v.driverHP],[passenger,v.passengerHP]]){
   const slump=hp===0&&v.route;
   seat.rotation.x=slump?-.54:0;seat.position.z=slump?v.model.height*.31:0;
   seat.position.y=slump?-.17:0
  }
- const teamColor=v.route&&v.patrol?crews[v.crew].paint:player&&campaign.joined?crews[campaign.team].paint:0xf69826;
+ const teamColor=v.service?factions[v.service].paint:v.route&&v.patrol?crews[v.crew].paint:player&&campaign.joined?crews[campaign.team].paint:0xf69826;
  if(!driver.visible||driver.userData.player===player&&driver.userData.tint===teamColor){
   if(v===current||v.wasSquad)seatedSquad(v,driver,passenger);
   return
  }
  driver.userData.tint=teamColor;
  if(driver.userData.player===undefined)driver.geometry=driver.geometry.clone();
- if(v.patrol)passenger.geometry=driver.geometry;
- const shade=color(player||v.patrol?teamColor:[0x4695b7,0x992d21,0x45916e,0xede0c2][v.id%4]);
+ if(v.patrol||v.service)passenger.geometry=driver.geometry;
+ const shade=color(player||v.patrol||v.service?teamColor:[0x4695b7,0x992d21,0x45916e,0xede0c2][v.id%4]);
  const colors=driver.geometry.attributes.color;
  for(let i of driver.userData.shirt)colors.setXYZ(i,shade.r,shade.g,shade.b);
  colors.needsUpdate=true;driver.userData.player=player;
@@ -1789,7 +2012,10 @@ const root=new T.Group(),fixed=bake(p);root.add(fixed);
  return root
 }
 function vehicleMesh(model){
- if(!carCache.has(model.id))carCache.set(model.id,buildCar(model));
+ if(!carCache.has(model.id)){
+  const mesh=buildCar(model.base===undefined?model:{...model,id:model.base});
+  carCache.set(model.id,model.id>=100?serviceTrim(mesh,model):mesh)
+ }
  return carCache.get(model.id).clone()
 }
 
@@ -1939,7 +2165,7 @@ function nearestCar(){
  let choice=null,d=5.6;
  for(let v of fleet){
   let gap=hypot(px-v.x,pz-v.z);
-  if((v.slide?.length()||0)>1.5||v.backup||v.damage?.hp===0||gap>d||(!v.route&&gap>4.4))continue;
+  if((v.slide?.length()||0)>1.5||v.backup||v.service||v.damage?.hp===0||gap>d||(!v.route&&gap>4.4))continue;
   if(blocked((px+v.x)/2,(pz+v.z)/2,.08))continue;
   d=gap;choice=v
  }
@@ -2006,6 +2232,7 @@ function trafficStep(dt){
    }
    continue
   }
+  if(v.service){serviceDrive(v,dt);continue}
   if(v.backup)continue;
   if(v.rejoin&&v.route&&v.damage?.hp!==0){recoverLane(v,dt);continue}
   if(v.damage?.fuse>0){v.speed=0;continue}
@@ -2099,6 +2326,7 @@ function trafficStep(dt){
  }
 }
 function drawFleet(x,z){
+ airfieldView(x,z);
  for(let v of fleet){
   let d=hypot(v.x-x,v.z-z);
   if((coop?!coop.near(v,150):d>(quality?212:137))&&!inOptics(v,x,z)){if(v.visual)v.visual.visible=false;continue}
@@ -2113,6 +2341,11 @@ function drawFleet(x,z){
     part(gun,0x151620,0,0,-.55,.085,.097,1.12);part(gun,0x95432b,0,0,-.52,.11,.14,.29)
   }
   let root=v.visual;root.visible=true;
+  if(v.model.id===102){
+   const flash=Math.floor(streetsAI.clock*6)%2;
+   root.getObjectByName('beaconR').visible=!v.service||!flash;
+   root.getObjectByName('beaconB').visible=!v.service||!!flash
+  }
   seatDriver(v);
   if(v.patrol){
    const trim=root.getObjectByName('patrol'),gun=trim.getObjectByName('passengerRifle');
@@ -2203,7 +2436,7 @@ function bindActor(w){
  if(!actor){
   let j=w.style;
   if(w.crew!==undefined){
-   const g=crews[w.crew];actor=person(...outfit(g,j),false,[3,1,7,3,7][j]);teamGear(actor,g,j)
+   const g=factions[w.crew];actor=person(...outfit(g,j),false,[3,1,7,3,7][j]);teamGear(actor,g,j)
   }else actor=person(clothes[j],j%2?0x35384a:0x344c65,[0xe4b48e,0xd69764,0xf2c5a3][j%3],[0x583524,0x372521,0xb87e44][j%3],false,j)
  }else scene.add(actor.root);
  actor.root.rotation.set(0,0,0);actor.shadow.visible=true;
@@ -2663,6 +2896,7 @@ function trace(origin,dir,range,people=true,npc=false){
  return {point:ray.at(distance,V()),target,solidHit,distance,panes,vehicle:hit,wall}
 }
 function damageNPC(w,amount,collision=false){
+ if(w.crew>=7)alertUntil=streetsAI.clock+45;
  if(w.fighter){strikeUnit(w,amount,true);return}
  if(!collision)markRival(w);
  if(w.dead)return;
@@ -3068,6 +3302,7 @@ function applyShot(shot,power){
  const h=shot.vehicle;
  if(!h)return;
  const v=h.car,part=h.object.name;
+ if(v.service){alertUntil=streetsAI.clock+45;v.scan=0}
  markRival(v);
  if(part==='wheel'){puncture(v,h.object.parent,h.point);return}
  if(part==='driver'||part==='passenger'){
@@ -3202,7 +3437,7 @@ function cabinImpact(v,loss){
  else if(v===current&&drive)injurePlayer(harm);
  else if(v.route){
   v.driverHP=max(0,(v.driverHP??100)-harm);
-  if(v.patrol||v.id%3===0)v.passengerHP=max(0,(v.passengerHP??100)-harm);
+  if(v.patrol||v.service||v.id%3===0)v.passengerHP=max(0,(v.passengerHP??100)-harm);
   if(!v.driverHP)v.braking=true
  }
 }
@@ -3630,7 +3865,7 @@ function grenadeImpact(p,wall,car,source=null){
  for(const v of fleet){
   const d=hypot(x-v.x,z-v.z,y-v.model.height*.5);
   if(d>=11||v.damage?.exploded)continue;
-  if(source&&v.crew===source.crew&&v.patrol&&v.route)continue;
+  if(source&&v.route&&(v.patrol||v.service)&&friendly(v.service||v.crew,source.crew))continue;
   const f=1-d/11;
   const kick=V(v.x-x,0,v.z-z).normalize().multiplyScalar(23*f);
   launchCar(v,driveVelocity(v).add(kick),sin(v.yaw+x)*2.8*f,kick);
@@ -3646,11 +3881,11 @@ function grenadeImpact(p,wall,car,source=null){
    }
   }
   for(const o of streetsAI.foot){
-   if(o.dead||o.ride||o.crew===source.crew||abs(o.x-x)>10||abs(o.z-z)>10)continue;
+   if(o.dead||o.ride||friendly(o.crew,source.crew)||abs(o.x-x)>10||abs(o.z-z)>10)continue;
    const n=power(o.x,o.z,o.height);
    if(n>0){o.hp=max(0,o.hp-n);o.hurt=.23;if(!o.hp){o.dead=.001;o.target=null}}
   }
-  if(!campaign.war&&campaign.joined&&campaign.team!==source.crew){
+  if(!campaign.war&&campaign.joined&&!friendly(campaign.team,source.crew)){
    if(coop)coop.blast(null,power);
    else if(playerExposed())injurePlayer(power(...here(),combat.air?.h))
   }
@@ -3724,6 +3959,7 @@ const crews=[
  ['Проперские',...villageHQ[1],'#ff91c0','Совхозная','Пр']
 ].map(([name,x,z,color,street,initial],id)=>({name,x,z,color,street,initial,id,paint:parseInt(color.slice(1),16)}));
 crews[5].boss='Децл';crews[6].boss='Пропер';
+const factions=crews.concat(departments);
 const sectors=[];
 for(let j=0;j<9;j++)for(let i=0;i<7;i++){
  const n=i>=2&&i<=4&&j>=4&&j<=6?(j===5&&i>=3?3:2):1;
@@ -3756,15 +3992,74 @@ const initialLots=[
 ];
 initialLots.forEach((list,id)=>list.forEach(number=>sectors[number-1].owner=id));
 const campaign={team:3,skin:0,selected:crews[3].home.id,joined:false,war:null,last:'',stored:true};
+// Symmetric diplomacy. 0 = enemies, 1 = ceasefire, 2 = alliance.
+const treaties=Array(49).fill(0),treasury=Array(7).fill(0);
+let nextPay=60,nextTreaty=95,alertUntil=0;
+function friendly(a,b){return a===b||a>=7&&b>=7||a<7&&b<7&&treaties[a*7+b]>0}
+function allies(a,b){return a===b||a<7&&b<7&&treaties[a*7+b]===2}
+function policyData(){return {improved:businesses.map(b=>+!!b.upgraded).join(''),shops:businesses.map(b=>b.owner).join(''),funds:treasury,relations:treaties.join('')}}
+function revenue(b){return b.profit*(b.upgraded?1.5:1)}
+function upgradeBusiness(b){
+ const t=campaign.team;
+ if(!b||b.owner!==t||b.upgraded||treasury[t]<5000)return false;
+ treasury[t]-=5000;b.upgraded=true;saveDistricts();return true
+}
+function applyPolicy(data){
+ if(/^[01]{200}$/.test(data?.improved))for(const b of businesses)b.upgraded=data.improved[b.num]==='1';
+ if(/^[0-6]{200}$/.test(data?.shops))for(const b of businesses)b.owner=+data.shops[b.num];
+ if(data?.funds?.length===7&&Array.isArray(data.funds)&&data.funds.every(n=>Number.isSafeInteger(n)&&n>=0))treasury.splice(0,7,...data.funds);
+ if(/^[0-2]{49}$/.test(data?.relations))for(let i=0;i<7;i++)for(let j=0;j<i;j++)treaties[i*7+j]=treaties[j*7+i]=+data.relations[i*7+j]
+}
+function changePact(a,b,state){
+ if(!Number.isInteger(state)||state<0||state>2||!crews[a]||!crews[b]||a===b)return false;
+ if([campaign.war,campaign.raid].some(w=>w&&w.teams.includes(a)&&w.teams.includes(b))){
+  toast('Сначала дождись конца боя между этими командами');return false
+ }
+ treaties[a*7+b]=treaties[b*7+a]=state;
+ for(const o of streetsAI.foot.concat(streetsAI.cars))if(o.target&&friendly(o.crew,o.target.crew))o.target=null;
+ campaign.last=crews[a].name+' и '+crews[b].name+' · '+['война','мир','союз'][state];
+ saveDistricts();return true
+}
+function economyTick(){
+ const now=streetsAI.clock;
+ if(now>=nextPay){
+  nextPay=now+60;
+  for(const b of businesses)treasury[b.owner]+=revenue(b);
+  saveDistricts()
+ }
+ if(now>=nextTreaty){
+  nextTreaty=now+120;
+  const pool=crews.filter(g=>g.id!==campaign.team),a=pick(pool),b=pick(pool.filter(g=>g!==a));
+  changePact(a.id,b.id,(treaties[7*a.id+b.id]+1)%3)
+ }
+}
+function businessArena(b){
+ const team=campaign.team;
+ return {...b.d.battle,business:b,id:crews[team].home.id,village:team>=5,owner:b.owner,costs:crews.map(g=>hypot(g.x-b.x,g.z-b.z))}
+}
+function settleMatch(w,winner){
+ if(winner===null)return;
+ w.sector.owner=w.teams[winner];
+ if(w.sector.business)w.sector.business.owner=w.sector.owner;
+ else refreshPosts()
+}
+function canFight(a,b){
+ if(b===undefined||friendly(a,b)){toast('Действует мир или союз. Измени отношения в разделе «Дипломатия»');return false}
+ return true
+}
+function opponent(s,team){
+ return s.owner===team?crews.filter(g=>!friendly(g.id,team)&&(s.business||sameRegion(s,g.id))).sort((a,b)=>s.costs[a.id]-s.costs[b.id])[0]?.id:s.owner
+}
 const progressKey='cherdakly.territories.v1';
 function saveDistricts(){
- try{localStorage.setItem(progressKey,JSON.stringify({owners:sectors.map(s=>s.owner),team:campaign.team,skin:campaign.skin,joined:campaign.joined}))}
+ try{localStorage.setItem(progressKey,JSON.stringify({...policyData(),owners:sectors.map(s=>s.owner),team:campaign.team,skin:campaign.skin,joined:campaign.joined}))}
  catch{campaign.stored=false}
 }
 try{
  const data=globalThis.lanMode?null:JSON.parse(localStorage.getItem(progressKey));
  const valid=n=>Number.isInteger(n)&&n>=0&&n<crews.length;
  if(Array.isArray(data?.owners)&&[100,150].includes(data.owners.length)&&data.owners.every((id,i)=>valid(id)&&sameRegion(sectors[i],id))&&valid(data.team)&&valid(data.skin)&&data.skin<5){
+  applyPolicy(data);
   data.owners.forEach((id,i)=>sectors[i].owner=id);Object.assign(campaign,{team:data.team,skin:data.skin,joined:!!data.joined,selected:crews[data.team].home.id})
  }
 }catch{campaign.stored=false}
@@ -3813,10 +4108,22 @@ function makeBase(g){
 crews.forEach(makeBase);finish();
 const skinNames=['Олимпийка','Куртка','Жилет','Капюшон','Кепка'];
 function outfit(g,i){
- return [i===2?0x202433:g.paint,[0x263957,0x2c2933,0x464047,0x1b2537,0x596370][i],
+ return [g.id>=7?g.paint:i===2?0x202433:g.paint,g.id>=7?g.paint:[0x263957,0x2c2933,0x464047,0x1b2537,0x596370][i],
  [0xe8a872,0xc17c51,0xeabe91,0x9d6946,0xe0a47c][i],[0x2b221d,0x563526,0x271d18,0x4c3027,0x865030][i]]
 }
 function teamGear(a,g,i){
+ if(g.id>=7){
+  const vest=group(a.torso),hat=group(a.head),c=g.id===8?0x39402a:0x182535;
+  part(vest,c,0,.33,0,.41,.42,.34);
+  for(const s of [-1,1]){
+   part(vest,g.id===9?0xf9cb52:g.paint,s*.103,.39,-.182,.13,.084,.025);
+   part(vest,g.paint,s*.112,.225,-.19,.166,.14,.069)
+  }
+  oval(hat,g.paint,0,.116,0,.184,.128,.194);
+  part(hat,c,0,.093,g.id===9?-.13:0,.35,.052,.34);
+  part(hat,0xffcf70,0,.155,-.189,.068,.071,.019);
+  return [vest,hat]
+ }
  const main=g.paint,trim=[0xf9eedc,0x222836,main,0x30313e,0xfff7dc][i],top=group(a.torso),hat=group(a.head);
  for(let s of [-1,1]){
   part(top,trim,s*.145,.37,.138,.047,.45,.056);
@@ -3919,7 +4226,7 @@ function chooseCrew(id){
 }
 function showAreas(){
  const s=sectors[campaign.selected],g=crews[campaign.team],w=campaign.war,defend=s.owner===g.id;
- const village=!!s.village,local=sameRegion(s,g.id),enemy=crews[rivalFor(s,local?g.id:s.owner)];
+ const village=!!s.village,local=sameRegion(s,g.id),enemy=crews[opponent(s,local?g.id:s.owner)]||crews[rivalFor(s,local?g.id:s.owner)];
  const raid=campaign.raid,busy=raid?.sector===s;
  const title=busy?crews[raid.teams[0]].name+' '+raid.score.join(' — ')+' '+crews[raid.teams[1]].name+'.':'';
  const button=(id,label)=>'<button id="'+id+'">'+label+'</button>';
@@ -4001,9 +4308,10 @@ function battlefield(s){
 }
 function matchSlots(s){
  const {nodes}=battlefield(s),spots=[],candidates=nodes.filter(p=>p.links.length>=2&&!carAt(p.x,p.z,.8));
- if(candidates.length<40)throw Error('Мало точек в квадрате '+(s.id+1));
+ const count=s.business?20:40;
+ if(candidates.length<count)throw Error('Мало точек в квадрате '+(s.id+1));
  // Best of 36 random candidates per slot, with extra distance between opponents.
- for(let k=0;k<40;k++){
+ for(let k=0;k<count;k++){
   const team=k%2,i=k>>1;
   let best=-1,point;
   for(let t=0;t<36||best<=0;t++){
@@ -4091,7 +4399,7 @@ function boardScore(){
  const w=campaign.war;
  $('warBar').hidden=!w;
  if(!w)return;
- const title=w.time<0?'Старт через '+Math.ceil(-w.time):'Квадрат № '+(w.sector.id+1)+' · до 20 · '+Math.floor(w.time/60)+':'+String(Math.floor(w.time)%60).padStart(2,'0');
+ const title=w.time<0?'Старт через '+Math.ceil(-w.time):(w.sector.business?w.sector.business.name+' · до 10':'Квадрат № '+(w.sector.id+1)+' · до 20')+' · '+Math.floor(w.time/60)+':'+String(Math.floor(w.time)%60).padStart(2,'0');
  const line=title+'|'+w.score.join('|')+'|'+w.mine;
  if(w.lastLine===line)return;
  w.lastLine=line;
@@ -4134,6 +4442,7 @@ function releaseFighter(o){
  if(o.actor&&!o.player){o.actor.root.visible=false;o.actor.taken=false;o.actor=null}
 }
 function beginWar(s,enemy){
+ if(!canFight(campaign.team,enemy))return;
  if(combat.air){toast("Сначала выйди из вертолёта");return}
  if(campaign.war||combat.respawn||current.damage?.fuse>0&&drive)return;
  if(!sameRegion(s,campaign.team)){toast('Выбери группировку этого района');return}
@@ -4166,8 +4475,8 @@ function endWar(winner){
  if(w.done!==undefined)winner=w.done;
  const ongoing=w.automatic&&winner===null;
  const msg=ongoing?'Бой продолжается без тебя':winner===null?'Капт отменён':(winner?'Поражение':'Победа')+' · '+w.score.join(' — ');
- if(winner!==null){w.sector.owner=w.teams[winner];refreshPosts()}
- campaign.last=msg+' · Квадрат № '+(w.sector.id+1)+' · '+crews[w.sector.owner].name;
+ settleMatch(w,winner);
+ campaign.last=msg+' · '+(w.sector.business?.name||'Квадрат № '+(w.sector.id+1))+' · '+crews[w.sector.owner].name;
  for(const o of w.units)releaseFighter(o);
  w.hero.player=false;w.hero.actor=null;
  if(!ongoing)releaseRoofs(w);
@@ -4187,7 +4496,7 @@ function pointFor(o,personal=false){
  o.counted=true;
  if(personal&&o.team&&w===campaign.war)w.mine++;
  const team=1-o.team;
- if(++w.score[team]>=20)w.done=team;
+ if(++w.score[team]>=(w.sector.business?10:20))w.done=team;
  if(w===campaign.war)boardScore()
 }
 function strikeUnit(o,damage,personal=false){
@@ -4205,7 +4514,7 @@ function warTargets(){
  const w=campaign.war;
  const raid=campaign.raid;
  if(w)return nearbyPeople.concat(w.units.filter(o=>o.team===1));
- const targets=campaign.joined?nearbyPeople.filter(o=>!o.street||o.crew!==campaign.team):nearbyPeople;
+ const targets=campaign.joined?nearbyPeople.filter(o=>!o.street||!friendly(o.crew,campaign.team)):nearbyPeople;
  return raid?targets.concat(raid.units.filter(o=>o.actor&&(!campaign.joined||raid.teams[o.team]!==campaign.team))):targets
 }
 function clearShot(o,t){
@@ -4568,7 +4877,7 @@ function borderRun(x,z){
  for(const a of ai.cars){
   if(!streetAlive(a)||a.sortie>ai.clock||hypot(a.x-x,a.z-z)<225||a.target)continue;
   for(const b of ai.cars){
-   if(!streetAlive(b)||b.sortie>ai.clock||b.crew===a.crew||hypot(b.x-x,b.z-z)<250)continue;
+   if(!streetAlive(b)||b.sortie>ai.clock||friendly(a.crew,b.crew)||hypot(b.x-x,b.z-z)<250)continue;
    if(!borders[b.route.area.id].some(s=>s.owner===a.crew))continue;
    if(ai.cars.some(c=>c.route===b.route&&c!==b))continue;
    choices.push([a,b])
@@ -4601,6 +4910,7 @@ function refreshPosts(){
 }
 refreshPosts();
 function duty(o,guard=-1){
+ if(o.beat){resetBeat(o);return}
  const g=crews[o.crew];
  let points,post;
  if(o.chief){
@@ -4626,6 +4936,175 @@ for(const g of crews){
   duty(o,o.guard);streetsAI.foot.push(o)
  }
 }
+// The roster is persistent. Officers in cars are the same objects as those on foot.
+const services={staff:[],cars:[],nextCall:14,shots:0,arrivals:0,departures:0};
+function resetBeat(o){
+ const [a,b]=o.beat,t=(o.number*37%101)/101;
+ Object.assign(o,{points:o.beat,x:mix(a[0],b[0],t),z:mix(a[1],b[1],t),next:o.number%2,
+  dead:0,hp:100,ride:null,post:null,target:null,anger:0,hurt:0,walking:false,wait:t*2,stuck:0,
+  shotAt:streetsAI.clock+1,gun:o.primary,height:0,aimTilt:0,lastFire:-Infinity})
+}
+function enlistStaff(b,town){
+ const group=factions[b.id],small=b!==group,staff=[];
+ for(let i=0;i<b.count;i++){
+  const sign=i%2?1:-1,row=Math.floor(i/2),col=row%15;
+  let x=b.x+sign*(12+col*5.4),z=b.z-26+Math.floor(row/15)*6.8,len=5;
+  if(small){
+   x=b.x+sign*(3+col*2.7);z=b.z+9+Math.floor(row/15)*4;len=3
+  }else if(i<16){
+   x=b.x+sign*(8+row*2.4);z=b.z+(row===0?80:70);len=4
+  }
+  const o={crew:b.id,station:town,number:services.staff.length,beat:[[x,z],[x,z+len]],chief:false,
+   guard:-1,style:i%5,age:1,street:true,angle:0,phase:i,pace:1.28,actor:null,primary:group.guns[i%5],launcher:b.id===8&&i%29===0};
+  resetBeat(o);staff.push(o);services.staff.push(o);streetsAI.foot.push(o)
+ }
+ b.staff=staff;b.seated=small?0:16;
+ const model=serviceModels[b.id-7];
+ for(const s of [-1,1])for(let i=0;i<(small?2:4);i++){
+  createVehicle(model,{x:b.x+s*(small?27+i*5:26+i*6),z:b.z+(small?24:64),yaw:PI})
+ }
+}
+for(const b of departments)enlistStaff(b,4);
+for(const d of districts.slice(0,4))enlistStaff(d.office,d.id);
+// Reassign scouts from the existing gang rosters, preserving gang headcounts.
+const scouts=crews.map(g=>streetsAI.foot.filter(o=>o.crew===g.id&&!o.roof&&!o.chief&&o.guard<0&&!o.launcher));
+function cityScouts(team,x,z,dx,dz){
+ for(let j=0;j<4;j++){
+  const o=scouts[team].pop();
+  o.beat=[[x+j*2,z+j*.7],[x+dx+j*2,z+dz+j*.7]];o.launcher=false;
+  resetBeat(o)
+ }
+}
+for(const d of districts){
+ cityScouts((d.id+1)%7,d.x-211,d.z+61,72,0);
+ cityScouts((d.id+3)%7,d.x+117,d.z+129,53,0)
+}
+cityScouts(1,-10230,-2963,59,0);cityScouts(4,-10213,-2979,54,0);
+cityScouts(2,-10068,-732,50,0);cityScouts(0,-9885,-732,49,0);
+cityScouts(3,-9517,-980,14,0);
+function boardService(v){
+ for(const [i,o] of v.officers.entries()){
+  releaseFighter(o);Object.assign(o,{target:null,x:v.x,z:v.z,ride:v});
+  v[i?'passengerHP':'driverHP']=o.hp
+ }
+ v.unloaded=false;v.scan=streetsAI.clock+5
+}
+function deployService(v){
+ v.unloaded=true;v.speed=0;v.braking=true;v.stopUntil=streetsAI.clock+22;
+ for(const [i,o] of v.officers.entries()){
+  o.ride=null;o.points=[[v.x,v.z],[v.x,v.z]];o.hp=min(o.hp,i?v.passengerHP:v.driverHP);
+  if(!o.hp){o.dead=.001;continue}
+  const a=v.yaw,sign=i?1:-1;
+  for(const off of [2.4,-2.4,3.8,-3.8]){
+   const p=[v.x+sign*(cos(a)*off+sin(a)),v.z+sign*(sin(a)*off-cos(a))];
+   if(blocked(...p,.4)||carAt(...p,.35))continue;
+   const q=[p[0]+sin(a)*4,p[1]-cos(a)*4];
+   Object.assign(o,{x:p[0],z:p[1],points:[p,clearPath(p,q)?q:p],next:1,stuck:0,shotAt:streetsAI.clock+.25});break
+  }
+ }
+}
+function serviceCar(b,path,start=0){
+ const road=route(path),v=createVehicle(serviceModels[b.id-7],pose(road,start),road,start);
+ const officers=b.staff.slice(b.seated,b.seated+2);b.seated+=2;
+ Object.assign(v,{service:b.id,officers,base:b,previousDistance:start,mode:'beat'});
+ boardService(v);services.cars.push(v);return v
+}
+const reversePath=p=>p.slice().reverse(),backtrack=p=>p.concat(reversePath(p));
+const west=WEST.routes,hq=departments[2];
+for(const d of districts){
+ const b=d.office;
+ serviceCar(b,d.ring,52);
+ serviceCar(b,backtrack([d.ring[0],d.ring[1],...d.link]),480);
+ serviceCar(b,backtrack([[d.x-320,d.z+68],[d.x+320,d.z+68]]),122);
+}
+const cityLoop=[...stationWest,west[3].at(-1),...reversePath(west[3]),...reversePath(west[2].slice(0,7)),...reversePath(stationEast)];
+const northBeat=backtrack([...reversePath(west[8]),...reversePath(northArc),...southArc,...west[4]]);
+const centreBeat=backtrack([...west[9],...reversePath(west[4]),...reversePath(west[3])]);
+for(const path of [cityLoop,northBeat,centreBeat]){
+ const v=serviceCar(hq,path,98);serviceCar(hq,path,Math.floor(v.route.length*.57))
+}
+serviceCar(departments[0],backtrack([[-10080,-3270],[-10080,-2680]]),71);
+serviceCar(departments[1],backtrack(groundLink),170);
+const inbound=[[-8980,-348],...stationEast,...reversePath(west[1]),...reversePath(west[0]),
+ ...[640,641,642,643].flatMap(i=>GEO.roads[i][4]),...[261,GEO.ids[127703160],4].flatMap(i=>reversePath(GEO.roads[i][4]))];
+for(const [i,p] of [[0,inbound.slice(inbound.findIndex(pt=>pt[0]===-2377.64))],[1,rev(northLeg[1])],[2,west[0]],[3,west[6]]]){
+ if(p.length>1)serviceCar(districts[i].office,backtrack(p),23)
+}
+const response=serviceCar(hq,inbound);
+response.mode='ready';response.outbound=response.route;
+function sendResponse(){
+ const now=streetsAI.clock;
+ if(response.mode!=='ready'||now<services.nextCall)return;
+ const fights=[...streetsAI.fights.values()].filter(f=>now-f.time<6&&f.z>-3600&&f.x>-2650);
+ if(!fights.length)return;
+ response.mode='out';services.departures++;response.distance=response.previousDistance=0;
+ toast('Полиция • Экипаж выехал в Чердаклы',3100)
+}
+function arriveResponse(v){
+ v.mode='scene';services.arrivals++;deployService(v);v.stopUntil=streetsAI.clock+48;
+ toast('Полиция • Экипаж прибыл в Чердаклы',3000)
+}
+function serviceDrive(v,dt){
+ const now=streetsAI.clock;
+ if(v.recoverAt||v.damage?.hp===0||v.driverHP===0||v.passengerHP===0||v.officers.some(o=>o.dead||o.motion)){
+  if(!v.unloaded)deployService(v);
+  v.recoverAt??=now+62;
+  if(now<v.recoverAt||v.officers.some(o=>o.motion))return;
+  repair(v);for(const o of v.officers)resetBeat(o);
+  delete v.recoverAt;boardService(v)
+ }
+ if(v.unloaded){
+  if(now<v.stopUntil)return;
+  boardService(v)
+ }
+ if(v.mode==='ready')return;
+ if(v.mode==='scene'){
+  v.mode='home';v.route=v.returnPath;v.distance=v.previousDistance=0
+ }
+ if(v.rejoin){recoverLane(v,dt);return}
+ const close=coop?coop.near(v,170):hypot(v.x-here()[0],v.z-here()[1])<170;
+ if((v.mode==='beat'||v.mode==='out'&&v.x>-2450)&&now>=v.scan){
+  v.scan=now+1;
+  if(streetsAI.foot.some(o=>o.crew<7&&!o.dead&&!o.ride&&abs(o.x-v.x)<29&&abs(o.z-v.z)<29&&clearShot(v,o))){
+   if(v.mode==='out'){v.returnPath=reversePath(v.route.slice(0,Math.floor(v.distance)+1));arriveResponse(v);return}
+   deployService(v);return
+  }
+ }
+ v.previousDistance=v.distance;
+ const cruise=v.mode==='beat'?12:v.mode==='approach'?9:close?24:43;
+ const step=min(cruise,v.speed+dt*6)*dt,dist=min(v.route.length-2,v.distance+step);
+ const at=pose(v.route,dist);
+ if(close&&(carAt(at.x,at.z,1.35,v)||!drive&&hypot(at.x-px,at.z-pz)<2.6||coop?.otherPedestrian({...at,model:v.model}))){
+  v.speed=0;v.braking=true;v.wait+=dt;
+  if(v.wait>5&&v.mode==='beat'){
+   v.route=reversePath(v.route);v.distance=v.previousDistance=v.route.length-1-v.distance;
+   v.wait=0
+  }
+  return
+ }
+ v.wait=0;v.speed=step/dt;v.braking=false;v.spin-=step/v.model.radius;v.distance=dist;Object.assign(v,at);
+ for(const o of v.officers){o.x=v.x;o.z=v.z}
+ if(v.mode==='out'&&v.x>-2450&&now>=(v.check??0)){
+  v.check=now+1;
+  const f=[...streetsAI.fights.values()].filter(t=>now-t.time<6&&hypot(t.x-v.x,t.z-v.z)<225).sort((a,b)=>b.time-a.time)[0];
+  if(f){
+   const leg=planDrive(v.x,v.z,f.x,f.z);
+   if(leg.range<30&&leg.path.length>1){
+    const road=route(leg.path);
+    if(road.length>4){v.mode='approach';v.turn=v.distance;v.route=road;v.distance=v.previousDistance=0;return}
+   }
+  }
+ }
+ if(v.distance<v.route.length-2)return;
+ if(v.mode==='out'||v.mode==='approach'){
+  const trace=v.mode==='out'?v.outbound:v.outbound.slice(0,Math.floor(v.turn)).concat(v.route);
+  v.returnPath=reversePath(trace);arriveResponse(v);return
+ }
+ v.distance=v.previousDistance=0;
+ if(v.mode==='home'){
+  v.mode='ready';v.route=v.outbound;v.speed=0;services.nextCall=now+45;v.returnPath=null
+ }
+}
 function streetWalk(o,dt,visible){
  o.wait-=dt;o.walking=false;
  if(o.roof)return;
@@ -4644,7 +5123,7 @@ function streetAlive(o){
 }
 function streetFire(o,t){
  const ai=streetsAI;
- if(o.shotAt>ai.clock||o.patrol&&o.passengerHP===0)return;
+ if(friendly(o.crew,t.crew)||o.shotAt>ai.clock||o.patrol&&o.passengerHP===0)return;
  const d=hypot(o.x-t.x,o.z-t.z);
  const launch=launcherTarget(o,t);
  const spec=squadGuns[launch?7:o.primary||3];
@@ -4665,6 +5144,7 @@ function streetFire(o,t){
   if(ai.sound<=ai.clock){effect('volley');ai.sound=ai.clock+.23;alertPeople(o.x,o.z,31,3)}
  }
  ai.shots++;
+ if(o.crew>=7)services.shots++;
  if(o.patrol){ai.vehicleShots++;if(t.patrol)ai.carDuels++}
  if(ai.contacts.length<150)ai.contacts.push([o.crew,t.crew,t.x,t.z]);
  if(hit){
@@ -4682,14 +5162,17 @@ function streetFire(o,t){
 function streetThink(){
  const ai=streetsAI,bins=new Map();
  function add(o){
-  if(!streetAlive(o))return;
+  if(o.beat&&o.ride||!streetAlive(o))return;
   const key=Math.floor(o.x/48)*1000+Math.floor(o.z/48);o.bin=key;
   let bin=bins.get(key);
   if(!bin){bin={teams:0,list:[]};bins.set(key,bin)}
   bin.teams|=1<<o.crew;bin.list.push(o)
  }
  if(coop)coop.leaders(add);
- else if(playerExposed())add(posse.leader);
+ else if(playerExposed()){
+  if(!campaign.joined){const [x,z]=here();Object.assign(posse.leader,{crew:-1,x,z,vehicle:drive?current:null})}
+  add(posse.leader)
+ }
  for(const o of ai.foot)add(o);
  for(const v of ai.cars)add(v);
  for(const v of support.cars)if(v.route)add(v);
@@ -4704,7 +5187,8 @@ function streetThink(){
    const bin=bins.get(o.bin+1000*i+j);
    if(!bin||bin.teams===(1<<o.crew))continue;
    for(const p of bin.list){
-    if(p.crew===o.crew||p.ride||!streetAlive(p))continue;
+    if(friendly(p.crew,o.crew)||p.ride||!streetAlive(p))continue;
+    if(p.leader&&(o.crew>=7?ai.clock>=alertUntil:!campaign.joined))continue;
     // Never let an invisible pedestrian damage the player.
     if(p.leader&&!o.patrol&&!o.actor&&!o.ride)continue;
     const d=(p.x-o.x)**2+(p.z-o.z)**2;
@@ -4734,10 +5218,11 @@ function streetStep(dt,x,z){
  if(ai.clock>=ai.driveBy){borderRun(x,z);ai.driveBy=ai.clock+19+rand()*12}
  if(ai.step>=.5){
   ai.step-=.5;ai.turn=1-ai.turn;
+  sendResponse();economyTick();
   for(let i=ai.turn;i<ai.foot.length;i+=2){
    const o=ai.foot[i];
    lostRoof(o);
-   if(o.actor||o.motion||o.escort||o.backup)continue;
+   if(o.ride||o.actor||o.motion||o.escort||o.backup)continue;
    if(!o.dead&&o.post&&o.post.owner!==o.crew&&o.number%17&&rand()<.035&&hypot(o.x-x,o.z-z)>130)duty(o);
    if(o.dead){
     o.dead+=1;
@@ -4761,7 +5246,7 @@ function streetStep(dt,x,z){
  ai.active=seen;
  for(const o of seen){
   lostRoof(o);
-  if(!o.actor)o.actor=recruit(crews[o.crew],o.style,o.chief);
+  if(!o.actor)o.actor=recruit(factions[o.crew],o.style,o.chief);
   o.hurt=max(0,o.hurt-dt);
   if(o.dead)o.dead+=dt;
   else{
@@ -4779,7 +5264,7 @@ function startRaid(){
  const ai=streetsAI,choices=[];
  for(const s of sectors){
   if(s===campaign.war?.sector)continue;
-  for(const a of borders[s.id])if(a.owner!==s.owner){
+  for(const a of borders[s.id])if(!friendly(a.owner,s.owner)){
    const heat=ai.contacts.filter(([u,v,x,z])=>u===a.owner&&v===s.owner&&abs(s.x-x)<s.size/2&&abs(s.z-z)<s.size/2).length;
    choices.push({s,attacker:a.owner,weight:1+min(6,heat)})
   }
@@ -4959,9 +5444,10 @@ function markRival(t){
  }
 }
 function playerExposed(){
- return !(combat.air?.h>4)&&campaign.joined&&!campaign.war&&!combat.respawn&&combat.hp>0&&streetsAI.clock>=posse.grace
+ return !(combat.air?.h>4)&&(campaign.joined||streetsAI.clock<alertUntil)&&!campaign.war&&!combat.respawn&&combat.hp>0&&streetsAI.clock>=posse.grace
 }
 function streetPriority(o,t,d){
+ if(t.target&&t.target.crew!==o.crew&&allies(t.target.crew,o.crew))return d-4200;
  if(t.leader)return d*.52;
  if(o.crew!==campaign.team||!campaign.joined||campaign.war)return d;
  if(t.target===posse.leader||t===posse.threat&&posse.threatUntil>streetsAI.clock)return d-5000;
@@ -5089,7 +5575,7 @@ function callSupport(){
  if(a.cars.length){toast('Подкрепление уже вызвано');return}
  if(time<a.ready){toast('Следующий вызов через '+Math.ceil(a.ready-time)+' с');return}
  const g=crews[campaign.team],goal=here();
- const people=streetsAI.foot.filter(o=>o.crew===g.id&&!o.roof&&!o.escort&&!o.dead&&!o.motion&&!o.actor&&o.guard<0&&!o.temporary&&!o.target&&o.hp>0);
+ const people=streetsAI.foot.filter(o=>o.crew===g.id&&!o.roof&&!o.escort&&!o.dead&&!o.motion&&!o.actor&&o.guard<0&&!o.temporary&&!o.beat&&!o.target&&o.hp>0);
  const range=o=>(o.x-g.x)**2+(o.z-g.z)**2;
  people.sort((a,b)=>range(a)-range(b));
  if(people.length<6){toast('На базе пока нет свободных бойцов');return}
@@ -5661,7 +6147,7 @@ function drawMap(full=false){
  if(!full&&!campaign.war)for(const o of streetsAI.active)if(!o.dead){
   const [a,b]=pt(o.x,o.z);
   if(o.escort||o.backup)circ(a,b,11,'#ffffff');
-  circ(a,b,7,'#151326');circ(a,b,4.7,crews[o.crew].color)
+  circ(a,b,7,'#151326');circ(a,b,4.7,factions[o.crew].color)
  }
  if(!full&&campaign.war){
   const w=campaign.war;
@@ -5691,6 +6177,7 @@ $('map').onclick=e=>{
 // Places for rapid orientation. The roads and the minimap use the same metre grid.
 const places=[[-45.7,7.6,1.87],[181,-765,-.431],[247,-207,-.32],[469.25,-334.25,.955],[665,-128,-1.692],[463,1434,3.1],[-1419,-1969,1.5],[-404,-2797,1.04],[-868,477,.64],[564,1590,1.34],[322,-1661,-.28],[-64,-13,-1.55],[137,440,-.21],[1008,-5207,.655],[-114,-3381,.535]];
 places.push(...WEST.places);
+places.push(...departments.map(b=>[b.x+3,b.z+108,0]),...districts.slice(0,4).map(d=>[d.office.x,d.office.z+31,0]),...businesses.map(b=>[b.x+6,b.z+34,0]));
 function travel(i){
  if(campaign.war){panel("areas");return}
  if(current.damage?.hp===0)repair(current);
@@ -5716,7 +6203,7 @@ function travel(i){
    }
   }
  }
- goal=null;panel('');toast(['Кольцо','Районный дом культуры','Стадион','Сбербанк','Советская улица','Вокзал','Красноармейская','Врача Попова','Степная','За путями','Великое озеро','У кольца · Дом № 22','Пионерская · Частный сектор','Енганаево · Советская','73К-1428 · на Енганаево','Мирный · Советская','Новый город · проспект Созидателей','Архангельское · Центральная'][i])
+ goal=null;panel('');toast(['Кольцо','Районный дом культуры','Стадион','Сбербанк','Советская улица','Вокзал','Красноармейская','Врача Попова','Степная','За путями','Великое озеро','У кольца · Дом № 22','Пионерская · Частный сектор','Енганаево · Советская','73К-1428 · на Енганаево','Мирный · Советская','Новый город · проспект Созидателей','Архангельское · Центральная',...departments.map(b=>b.name),...districts.slice(0,4).map(d=>'Полиция · '+d.name),...businesses.map(b=>b.name+' · '+crews[b.owner].name)][i])
 }
 for(let b of document.querySelectorAll('[data-place]'))b.onclick=()=>travel(+b.dataset.place);
 function panel(mode){
@@ -5899,7 +6386,7 @@ function openGarage(){
   b.innerHTML='<span style="background-color:#'+m.paint.toString(16).padStart(6,'0')+'"></span>'+m.name+(m===current.model?'<small>Твоя</small>':'');
   b.onclick=()=>selectModel(m.id,false);$('roster').appendChild(b)
  }
- spinAngle=-.78;selectModel(current.model.id)
+ spinAngle=-.78;selectModel(current.model.base??current.model.id)
 }
 function takeModel(){
  lowerHands();
@@ -6066,14 +6553,14 @@ function startFight(s){
  if(campaign.war||!s||!sameRegion(s,campaign.team))return;
  const team=campaign.team,raid=campaign.raid?.sector===s?campaign.raid:null;
  if(raid&&!raid.teams.includes(team)){toast('Здесь уже идёт чужой капт');return}
- const enemy=rivalFor(s,team);
+ const enemy=opponent(s,team);if(!raid&&!canFight(team,enemy))return;
  const w=raid||createMatch(s,team,enemy);
  if(w.teams[0]!==team){
   w.teams.reverse();w.score.reverse();for(const o of w.units)o.team=1-o.team
  }
  endSupport();campaign.war=w;round++;
  for(const p of members){leave(p);enlist(p)}
- announce('Все в бою · Квадрат № '+(s.id+1))
+ announce('Все в бою · '+(s.business?.name||'Квадрат № '+(s.id+1)))
 }
 function finishFight(w,win){
  for(const p of members){
@@ -6081,10 +6568,10 @@ function finishFight(w,win){
  }
  w.hero=null;campaign.war=null;
  if(campaign.raid!==w||win!==null)releaseRoofs(w);
- if(win!==null){w.sector.owner=w.teams[win];refreshPosts()}
+ settleMatch(w,win);
  if(campaign.raid===w&&win!==null)finishRaid(w);
  for(const o of w.units)releaseFighter(o);
- campaign.last=(win===null?'Команда вышла из боя':(win?'Поражение':'Победа')+' · '+w.score.join(' — '))+' · Квадрат № '+(w.sector.id+1);
+ campaign.last=(win===null?'Команда вышла из боя':(win?'Поражение':'Победа')+' · '+w.score.join(' — '))+' · '+(w.sector.business?.name||'Квадрат № '+(w.sector.id+1));
  announce(campaign.last)
 }
 function connect(){
@@ -6117,6 +6604,13 @@ function receive(p,data){
 }
 function command(p,c){
  const w=campaign.war,host=p===members[0],value=Number(c.split('/')[1]);
+ if(/^(shop|pact|invest)\//.test(c)){
+  if(!host||w||!Number.isInteger(value)||value<0)return;
+  if(c.startsWith('pact/'))changePact(campaign.team,Math.floor(value/3),value%3);
+  else if(c.startsWith('invest/'))upgradeBusiness(businesses[value]);
+  else if(businesses[value])startFight(businessArena(businesses[value]));
+  use(p);return
+ }
  if(c==='KeyB'||c.startsWith('war/')||c==='retreat'||c.startsWith('crew/')){
   if(!host){toast('Выбор команды и капта у ведущего');return}
   if(c==='retreat'&&w)finishFight(w,null);
@@ -6205,7 +6699,7 @@ function step(dt=.05){
 }
 const q=n=>Math.round((n||0)*100)/100;
 function matchData(w){
- return w?{round,sector:w.sector.id,teams:w.teams,score:w.score,time:q(w.time),attacker:w.attacker}:null
+ return w?{round,shop:w.sector.business?.num,sector:w.sector.id,teams:w.teams,score:w.score,time:q(w.time),attacker:w.attacker}:null
 }
 function snapshot(){
  const w=campaign.war,raid=campaign.raid;
@@ -6216,10 +6710,10 @@ function snapshot(){
  });
  const cars=[];
  for(const v of fleet){
-  if(!coop.near(v,235)&&!coop.inOptics(v)&&!v.backup&&!coop.occupied(v))continue;
+  if(!coop.near(v,235)&&!coop.inOptics(v)&&!v.backup&&!v.service&&!coop.occupied(v))continue;
   const d=v.damage;
   cars.push([v.net??(v.net=++netId),v.model.id,q(v.x),q(v.z),q(v.yaw),q(v.speed),q(v.steer),q(v.spin),+v.braking,+!!v.route,v.patrol?v.crew:-1,v.backup?v.order:-1,
-   d?Math.ceil(d.hp):100,q(d?.fuse),+!!d?.exploded,d?.flat||0,v.driverHP??100,v.passengerHP??100,d?.glass?.size?[...d.glass]:null,q(v.lift),q(v.roll),q(v.nod),q(d?.kick),q(v.slide?.length()??abs(v.speed))])
+   d?Math.ceil(d.hp):100,q(d?.fuse),+!!d?.exploded,d?.flat||0,v.driverHP??100,v.passengerHP??100,d?.glass?.size?[...d.glass]:null,q(v.lift),q(v.roll),q(v.nod),q(d?.kick),q(v.slide?.length()??abs(v.speed)),v.service||0,+!!v.unloaded,v.mode||null])
  }
  const people=[];
  function addPerson(o,kind){
@@ -6230,7 +6724,7 @@ function snapshot(){
  for(const o of residents)if(o.actor)addPerson(o,0);
  for(const o of streetsAI.active)addPerson(o,1);
  for(const o of (w||raid)?.units||[])addPerson(o,2);
- const state={players,cars,people,team:campaign.team,war:matchData(w),raid:matchData(raid),lots:sectors.map(s=>s.owner).join(''),
+ const state={...policyData(),players,cars,people,team:campaign.team,war:matchData(w),raid:matchData(raid),lots:sectors.map(s=>s.owner).join(''),
   last:campaign.last,now:q(streetsAI.clock),reserve:[support.ready,support.until,support.cars.flatMap(v=>v.team).filter(o=>!o.dead).length],
   blasts:blasts.splice(0),trails:trails.splice(0),pits:craters.map(c=>[c.x,c.z]),lines:lines.splice(0),ruins:[...rebuilding].map(([body,job])=>[buildingIds.get(body),...job.impact])};
  return members.map(p=>{

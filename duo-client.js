@@ -84,7 +84,9 @@ travel=i=>{queue('travel/'+i);panel('')};
 takeModel=()=>{queue(picked===aircraftId?'garageAir':'car/'+picked);panel('');transmit()};
 $('take').onclick=takeModel;
 visitBase=()=>{queue('base');panel('')};
-beginWar=s=>leaderAction('war/'+s.id);
+beginWar=s=>leaderAction(s.business?'shop/'+s.business.num:'war/'+s.id);
+treatyAction=(team,state)=>leaderAction('pact/'+(team*3+state));
+investAction=num=>leaderAction('invest/'+num);
 joinRaid=()=>leaderAction('KeyB');
 $('raidNotice').onclick=joinRaid;
 endWar=()=>leaderAction('retreat');
@@ -125,13 +127,13 @@ function advance(o,f){
 }
 function updateCars(s){
  const seen=new Set();support.cars=[];
- for(const [id,model,x,z,a,speed,steer,spin,braking,route,crew,order,hp,fuse,exploded,flat,driverHP,passengerHP,glass,lift,roll,nod,kick,roadSpeed] of s.cars){
+ for(const [id,model,x,z,a,speed,steer,spin,braking,route,crew,order,hp,fuse,exploded,flat,driverHP,passengerHP,glass,lift,roll,nod,kick,roadSpeed,service,unloaded,mode] of s.cars){
   let v=net.cars.get(id);
-  if(!v){v=createVehicle(models[model],{});net.cars.set(id,v)}
+  if(!v){v=createVehicle((models[model]||serviceModels[model-100]),{});net.cars.set(id,v)}
   seen.add(id);
-  if(v.model.id!==model||v.damage&&(hp>v.damage.hp+1||v.damage.exploded&&!exploded))paintCar(v,models[model]);
+  if(v.model.id!==model||v.damage&&(hp>v.damage.hp+1||v.damage.exploded&&!exploded))paintCar(v,(models[model]||serviceModels[model-100]));
   target(v,x,z,a);
-  Object.assign(v,{yaw:v.angle,speed,steer,spin,braking,route:!!route,patrol:crew>=0,crew,backup:order>=0,order,driverHP,passengerHP,glass,lift,roll,nod,roadSpeed});
+  Object.assign(v,{yaw:v.angle,speed,steer,spin,braking,route:!!route,patrol:crew>=0,crew,backup:order>=0,order,driverHP,passengerHP,glass,lift,roll,nod,roadSpeed,service,unloaded,mode});
   v.riders=s.players.filter(p=>p.seat>=0&&p.car===id);
   if(v.backup){v.team=[];support.cars.push(v)}
   if(hp<100||flat||glass||lift||nod||roll||v.damage){
@@ -164,7 +166,7 @@ function updatePeople(s){
   seen.add(id);let o=net.people.get(id);
   if(!o){
    o={kind,crew:crew<0?undefined:crew,style,age,street:kind===1};
-   if(kind)o.actor=recruit(crews[crew],style,!!chief);else bindActor(o);
+   if(kind)o.actor=recruit(factions[crew],style,!!chief);else bindActor(o);
    net.people.set(id,o)
   }
   o.walk=walk||o.phase!==phase;
@@ -199,18 +201,18 @@ function updateMates(s){
  for(const [id,o] of net.mates)if(!seen.has(id)){releaseMate(o);o.label.remove();net.mates.delete(id)}
 }
 const lanStructures=[...new Set([...grid.values()].flat().filter(b=>b.kind))];
-function fromMatch(m){return m?{...m,sector:sectors[m.sector],units:[]}:null}
+function fromMatch(m){return m?{...m,sector:m.shop==null?sectors[m.sector]:businessArena(businesses[m.shop]),units:[]}:null}
 socket.onmessage=e=>{
  const s=JSON.parse(e.data),p=s.players.find(o=>o.id===s.id),old=net.self,prev=net.state;
  const change=!old||old.snap!==p.snap;
  const battle=prev?.war?.round!==s.war?.round;
  const outfitChanged=!old||prev.team!==s.team||old.skin!==p.skin;
  net.state=s;net.self=p;
- streetsAI.clock=s.now;[support.ready,support.until]=s.reserve;
+ applyPolicy(s);streetsAI.clock=s.now;[support.ready,support.until]=s.reserve;
  Object.assign(campaign,{joined:true,team:s.team,skin:p.skin,war:fromMatch(s.war),raid:fromMatch(s.raid),last:s.last});
  if(campaign.war){
   campaign.war.mine=s.mine;campaign.selected=s.war.sector;
-  if(s.raid?.sector===s.war.sector)campaign.raid=campaign.war
+  if(s.war.shop==null&&s.raid?.sector===s.war.sector)campaign.raid=campaign.war
  }
  else if(!prev||prev.team!==s.team)campaign.selected=crews[s.team].home.id;
  if(prev?.lots!==s.lots)sectors.forEach(o=>o.owner=+s.lots[o.id]);
