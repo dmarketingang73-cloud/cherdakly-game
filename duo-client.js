@@ -3,7 +3,7 @@
 // Controls are sent as intents. All moving entities come from a single room.
 const roomTitle=window.duoSocket?'Игра вдвоём':'Игра по Wi-Fi';
 document.title='Чердаклы · '+roomTitle;
-const net={self:null,state:null,cars:new Map(),people:new Map(),mates:new Map(),queue:[],lost:false,frame:0,ruins:0};
+const net={self:null,state:null,cars:new Map(),people:new Map(),mates:new Map(),queue:[],lost:false,frame:0,ruins:new Set()};
 fleet.length=0;
 const lanStyle=document.createElement('style');
 lanStyle.textContent=`
@@ -74,11 +74,11 @@ input=c=>{
  enableAudio();key.add(c);
  if(c==='KeyB'){leaderAction(c);return}
  if(c==='KeyE'||c==='KeyV'){toast('Вместо личного отряда с тобой играют друзья · N вызвать резерв');return}
- if(/^Digit[1-9]$/.test(c)||['KeyQ','KeyR','KeyJ','KeyK','KeyF','Space','KeyN','KeyY','KeyH','Home'].includes(c))queue(c);
+ if(/^Digit[0-9]$/.test(c)||['KeyL','KeyZ','KeyQ','KeyR','KeyJ','KeyK','KeyF','Space','KeyN','KeyY','KeyH','Home'].includes(c))queue(c);
  transmit()
 };
 attack=alt=>{queue(alt?'KeyK':'KeyJ');transmit()};
-equip=i=>{queue('Digit'+((i+gear.length)%gear.length+1));transmit()};
+equip=i=>{const k=(i+gear.length)%gear.length;queue(k===10?'KeyZ':'Digit'+((k+1)%10));transmit()};
 resetGame=()=>queue('Home');
 travel=i=>{queue('travel/'+i);panel('')};
 takeModel=()=>{queue('car/'+picked);panel('')};
@@ -178,6 +178,7 @@ function updatePeople(s){
  }
 }
 function releaseMate(o){
+ if(o.aircraft){o.aircraft.root.removeFromParent();o.aircraft=null}
  if(o.weapon){o.weapon.removeFromParent();o.weapon=null}
  releaseFighter(o)
 }
@@ -223,18 +224,22 @@ socket.onmessage=e=>{
  current=net.cars.get(p.car);drive=p.seat>=0;hero.root.visible=!drive;
  if(change&&drive){current.x=p.x;current.z=p.z;current.angle=current.ta}
  const newSlot=combat.slot!==p.slot;
- Object.assign(combat,s.status,{hp:p.hp,y:p.y,respawn:p.dead,slot:p.slot});
- for(let i=0;i<s.ammo.length;i++)[gear[i+2].rounds,gear[i+2].stock]=s.ammo[i];
- if(newSlot&&armed()&&pitch>.135)pitch=.065;
- if(change||newSlot||old.seat!==p.seat){
+ Object.assign(combat,s.status,{air:p.air,hp:p.hp,y:p.y,respawn:p.dead,slot:p.slot});
+ for(let i=0;i<s.ammo.length;i++)gear[i+2].rounds=s.ammo[i];
+ if(!p.air&&newSlot&&armed()&&pitch>.135)pitch=.065;
+ if(change||newSlot||old.seat!==p.seat||!!old.air!==!!p.air){
   for(const a of props)if(a)a.visible=false;
   tips();
   if(p.seat>0)$('tips').innerHTML='<span><kbd>ПКМ</kbd>Прицел</span><span><kbd>ЛКМ</kbd>Огонь</span><span><kbd>F</kbd>Выйти</span>'
  }
  if(s.pits&&(s.pits.length!==craters.length||s.pits.some(([x,z],i)=>x!==craters[i].x||z!==craters[i].z)))updateCraters(s.pits);
- while(net.ruins<s.ruins.length){
-  const [id,x,y,z,a,b,c]=s.ruins[net.ruins++];breakStructure(lanStructures[id],V(x,y,z),V(a,b,c),Infinity)
+ const missing=new Set();
+ for(const [id,x,y,z,a,b,c] of s.ruins){
+  missing.add(id);
+  if(!net.ruins.has(id))breakStructure(lanStructures[id],V(x,y,z),V(a,b,c),Infinity)
  }
+ for(const id of net.ruins)if(!missing.has(id))restoreStructure(lanStructures[id]);
+ net.ruins=missing;
  if(!menu){
   for(const xyz of s.blasts||[])blastVisual(V(...xyz));
   for(const [x,y,z,a,b,c] of s.trails||[])grenadeTrail(V(x,y,z),V(a,b,c));
@@ -256,7 +261,9 @@ function renderMates(f){
   advance(o,f);
   const a=o.actor,p=o.data;
   const [mx,mz]=here();
-  if(p.seat>=0||hypot(o.x-mx,o.z-mz)>230){a.root.visible=false;o.label.hidden=true;continue}
+  if(p.air&&!o.aircraft)o.aircraft=helicopter();
+  if(o.aircraft)flyModel(o.aircraft,hypot(o.x-mx,o.z-mz)<350&&p.air,o.x,o.z,p.view);
+  if(p.air||p.seat>=0||hypot(o.x-mx,o.z-mz)>230){a.root.visible=false;o.label.hidden=true;continue}
   const dead=p.dead?2.66-p.dead:0;
   Object.assign(o,{phase:p.phase,dead,hurt:0});poseFighter(o,p.walk);
   a.marker.visible=a.rifle.visible=false;
@@ -275,12 +282,12 @@ function renderMates(f){
 }
 function roomHud(){
  const s=net.state,p=net.self;
- const role=p.seat===0?'Водитель':p.seat>0?'Пассажир '+p.seat:hostPlayer()?'Ведущий':'В команде';
+ const role=p.air?'Пилот':p.seat===0?'Водитель':p.seat>0?'Пассажир '+p.seat:hostPlayer()?'Ведущий':'В команде';
  const line='<b>● '+(window.duoSocket?'Вместе　2/2':'Wi-Fi　'+s.players.length+'/4')+'</b>　Игрок '+Number(p.id)+'　<span>'+role+'</span>';
  if(net.line!==line){statusBox.innerHTML=line;net.line=line}
  $('action').hidden=!s.auto;
  if(s.auto)$('action').textContent='F　'+(s.auto[1]?'К товарищу · ':'Сесть · ')+s.auto[0];
- combatHud();supportHUD();raidNotice();boardScore();
+ combatHud();supportHUD();raidNotice();boardScore();airHud();
  if(drive){
   const d=current.damage;
   $('vehicleName').textContent=current.model.name+(d?d.hp?' · '+Math.ceil(d.hp)+'%':d.exploded?' · Сгорела':' · Огонь · F':'');
