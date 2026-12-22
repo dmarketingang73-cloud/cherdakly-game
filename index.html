@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ru"><head><script>window.lanMode=new URLSearchParams(location.search).has("duo");window.duoVersion="3100e4ce6b25";</script>
+<html lang="ru"><head><script>window.lanMode=new URLSearchParams(location.search).has("duo");window.duoVersion="8bbffc033970";</script>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no,viewport-fit=cover">
 <title>Чердаклы • Вольная поездка</title>
 <style>
@@ -281,6 +281,25 @@ body{touch-action:auto;overscroll-behavior:none}
  .phone #touch #padGear{right:calc(var(--right) + 137px);bottom:calc(var(--bottom) + 99px);height:36px;width:62px}
  .phone{--joy:100px}
 }
+/* Keep the aircraft visible when the list scrolls to the current car. */
+#garage{grid-template-rows:auto minmax(0,1fr);row-gap:10px}
+#showcase{grid-area:1/1/3/2;min-width:0}
+#pickAir{grid-area:1/2;min-height:46px;color:#ffdc91;background:#3e3442;border:1px solid #bf8857;padding:8px 12px;gap:10px}
+#pickAir small{margin-left:auto;font-size:11px;opacity:.85}
+#pickAir:is(:hover,[aria-pressed=true]){background:#ffcf80;color:#252235}
+#roster{grid-area:2/2;max-height:min(56vh,410px)}
+#garage #stats.flightGuide{font-size:13px;font-weight:600;line-height:1.45;color:#ffe1a4;gap:0;display:block}
+@media(max-height:520px) and (min-width:681px){
+ #roster{max-height:calc(68vh - 56px)}
+ #panel.garage .detail{margin:5px 0}
+ #garage #stats.flightGuide{margin:5px 0 8px;font-size:12px}
+ #panel.garage #take{min-height:36px}
+}
+@media(max-width:680px){
+ #garage{display:flex;flex-direction:column}
+ #roster{max-height:28vh}
+ #pickAir{width:100%}
+}
 </style></head>
 <body>
 <section id="platform" role="dialog" aria-modal="true" aria-labelledby="platformTitle" hidden>
@@ -344,21 +363,26 @@ body{touch-action:auto;overscroll-behavior:none}
 <div id="zoomTools" hidden><button id="zoomMinus" aria-label="Отдалить">−</button><button id="locate">Где я</button><button id="zoomPlus" aria-label="Приблизить">+</button></div>
 <div id="travel"><button data-place="15">Мирный</button><button data-place="16">Новый город</button><button data-place="17">Архангельское</button><button data-place="13">Енганаево</button><button data-place="14">На трассу 73К-1428</button><button data-place="0">Кольцо</button><button data-place="1">Дом культуры</button><button data-place="2">Стадион</button><button data-place="3">Сбербанк</button><button data-place="4">Советская</button><button data-place="5">Вокзал</button><button data-place="6">Красноармейская</button><button data-place="7">Врача Попова</button><button data-place="8">Степная</button><button data-place="9">За путями</button><button data-place="10">Озеро</button><button data-place="11">Аптека</button><button data-place="12">Пионерская</button></div>
 <section id="garage" hidden>
+ <button id="pickAir" aria-pressed="false">
+  <svg width="34" height="25" viewBox="0 0 42 30" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+   <path d="M4 3h26M16 3v5M4 24h24m-17-4v4m10-4v4M3 16l5-6q1-2 5-2h6q5 0 7 5l12-2v4l-12 1q-2 4-6 4H6q-4 0-3-4ZM14 9v6H5M35 7l6 10m-7-2 7-6"/>
+  </svg>Вертолёт<small>Авиация</small>
+ </button>
  <div id="showcase">
   <div id="studio">
-    <span id="serial"></span><canvas id="preview" width="960" height="520" aria-label="Обзор автомобиля"></canvas>
+    <span id="serial"></span><canvas id="preview" width="960" height="520" aria-label="Обзор транспорта"></canvas>
     <div id="turnHint">↔ &nbsp; Вращай мышью</div>
   </div>
   <div class="detail"><h2 id="carName"></h2><span id="kind"></span></div>
   <div id="stats"></div>
-  <button id="take">Сесть за руль <kbd>F</kbd></button>
+  <button id="take"><span id="takeLabel">Сесть за руль</span> <kbd>F</kbd></button>
  </div>
  <div id="roster"></div>
 </section>
 <div id="help">
 <button id="controlChoice">Управление</button>
-<div id="phoneHelp">Левый джойстик управляет движением. Сдвинь его до края для бега. Веди пальцем по экрану, чтобы осмотреться. Удерживай «Огонь» и веди пальцем для стрельбы с наведением.<br><br>Нажми «Оружие» для выбора и ↻ для перезарядки. «Взлёт» вызывает вертолёт на открытом месте. Для посадки удерживай «Вниз», остановись и нажми «Выйти». Нажми на мини-карту, чтобы выбрать маршрут.</div>
-<div>Вызвать вертолёт пешком / выйти после посадки <kbd>L</kbd></div>
+<div id="phoneHelp">Левый джойстик управляет движением. Сдвинь его до края для бега. Веди пальцем по экрану, чтобы осмотреться. Удерживай «Огонь» и веди пальцем для стрельбы с наведением.<br><br>Нажми «Оружие» для выбора и ↻ для перезарядки. Выбери «Гараж» → «Вертолёт» → «Взлететь» или нажми «Взлёт» на открытом месте. Для посадки удерживай «Вниз», остановись и нажми «Выйти». Нажми на мини-карту, чтобы выбрать маршрут.</div>
+<div>Вертолёт в гараже / вызов пешком и выход <kbd>G / L</kbd></div>
 <div>Полёт / набор высоты / снижение <kbd>WASD / Пробел / Shift</kbd></div>
 <div>Прицеливание / огонь с вертолёта <kbd>Мышь / ЛКМ</kbd></div>
 <div>Ходьба / вождение <kbd>W A S D &nbsp; / &nbsp; ↑ ← ↓ →</kbd></div>
@@ -5787,8 +5811,8 @@ function flightStep(dt){
  if(clear(px,z,a.h))pz=z;else a.vz=0;
  heading=view;combatStep(dt);edge(px,pz)
 }
-function helicopter(){
- const root=group(scene),body=group(root),rotor=group(body,0,3.37,0),tail=group(body,.24,2.27,6.45);
+function helicopter(parent=scene){
+ const root=group(parent),body=group(root),rotor=group(body,0,3.37,0),tail=group(body,.24,2.27,6.45);
  const dark=0x202c38,paint=0x355d64,trim=0xffac27,glass=0x193549,white=0xf5ebcc;
  const bar=(...args)=>part(body,...args);
  oval(body,paint,0,1.56,0,1.34,1.2,2.68);
@@ -6165,7 +6189,7 @@ function input(c){
  if(c==='KeyM'){panel(menu==='map'?'':'map');return}
  if(c==='KeyG'){panel(menu==='garage'?'':'garage');return}
  if(menu==='garage'){
-  if(c==='KeyA'||c==='KeyD')selectModel((picked+(c==='KeyD'?1:-1)+models.length)%models.length);
+  if(c==='KeyA'||c==='KeyD')selectModel((picked+(c==='KeyD'?1:-1)+garageCount)%garageCount);
   if(c==='Enter'||c==='KeyF')takeModel();
   return
  }
@@ -6416,13 +6440,15 @@ else{chooseMode();requestAnimationFrame(frame)}
 
 </script><script>
 'use strict';
-let picked=0,spinAngle=-.78,grabX=null,studioRenderer,studioModel;
+// Flight has separate physics and must never enter the AI traffic model pool.
+const aircraftId=models.length,garageCount=models.length+1;
+let picked=0,spinAngle=-.78,grabX=null,studioRenderer,studioModel,studioAircraft;
 const studioScene=new T.Scene(),studioCam=new T.PerspectiveCamera(27,960/520,.1,40);
 const keyLight=new T.DirectionalLight(0xffecc9,2.24),rimLight=new T.DirectionalLight(0xffccbc,1.9);
 keyLight.position.set(6,7,-4);rimLight.position.set(-4,2,6);
 studioScene.add(keyLight,rimLight,new T.HemisphereLight(0xfffaff,0xd9d4ff,2.07));
 studioCam.position.set(0,3.04,-8.19);studioCam.lookAt(0,.82,0);
-function previewCar(){
+function previewVehicle(){
  if(!studioRenderer){
   studioRenderer=new T.WebGLRenderer({canvas:$('preview'),alpha:true,antialias:true});
   studioRenderer.setSize(960,520,false)
@@ -6431,26 +6457,47 @@ function previewCar(){
  studioRenderer.render(studioScene,studioCam)
 }
 function selectModel(id,scroll=true){
+ const air=id===aircraftId;
+ if(picked!==id)spinAngle=air?-1.03:-.78;
  picked=id;
- const m=models[id];
  if(studioModel)studioScene.remove(studioModel);
- studioModel=vehicleMesh(m);studioModel.getObjectByName('stop').visible=false;
- // Broaden the ground shadow under the showroom lights.
- const shadow=studioModel.children.find(child=>child.material?.transparent&&child.geometry.type==='PlaneGeometry');
- if(shadow)shadow.scale.set(1.47,1.22,1);
+ $('pickAir').setAttribute('aria-pressed',String(air));
+ $('stats').classList.toggle('flightGuide',air);
+ $('takeLabel').textContent=air?'Взлететь':'Сесть за руль';
+ $('serial').textContent=air?'АВИАЦИЯ':String(id+1).padStart(2,'0')+'  /  '+models.length;
+ if(air){
+  if(!studioAircraft){
+   studioAircraft=group(studioScene);
+   const heli=helicopter(studioAircraft);
+   heli.root.visible=true;heli.root.scale.setScalar(.38);
+   heli.root.position.set(0,.1,-.38);heli.rotor.rotation.y=.46;
+   blob(studioAircraft,2.4,4.6)
+  }
+  studioModel=studioAircraft;
+  $('carName').textContent='Вертолёт';
+  $('kind').textContent='До 145 м';
+  $('stats').textContent=mobile?'Джойстик — полёт · Вверх и Вниз — высота · Огонь — стрельба':'WASD — полёт · Пробел — вверх · Shift — вниз · ЛКМ — огонь';
+ }else{
+  const m=models[id];
+  studioModel=vehicleMesh(m);studioModel.getObjectByName('stop').visible=false;
+  // Broaden the ground shadow under the showroom lights.
+  const shadow=studioModel.children.find(child=>child.material?.transparent&&child.geometry.type==='PlaneGeometry');
+  if(shadow)shadow.scale.set(1.47,1.22,1);
+  $('carName').textContent=m.name;
+  $('kind').textContent=({box:'Внедорожник',short:'Внедорожник',long:'Внедорожник',suv:'Кроссовер',fast:'Седан',sedan:'Седан',hatch:'Хэтчбек'})[m.shape];
+  $('stats').innerHTML=[['Разгон',m.accel*10],[m.brand==='bmw'?Math.round(m.limit*3.6)+' км/ч':'Скорость',m.limit*3.6/2.8],['Бездорожье',m.awd?m.shape==='short'?100:85:36]].map(([k,val])=>'<div>'+k+'<i style="--value:'+val+'%"></i></div>').join('');
+ }
  studioScene.add(studioModel);
- $('carName').textContent=m.name;
- $('serial').textContent=String(id+1).padStart(2,'0')+'  /  '+models.length;
- $('kind').textContent=({box:'Внедорожник',short:'Внедорожник',long:'Внедорожник',suv:'Кроссовер',fast:'Седан',sedan:'Седан',hatch:'Хэтчбек'})[m.shape];
- $('stats').innerHTML=[['Разгон',m.accel*10],[m.brand==='bmw'?Math.round(m.limit*3.6)+' км/ч':'Скорость',m.limit*3.6/2.8],['Бездорожье',m.awd?m.shape==='short'?100:85:36]].map(([k,val])=>'<div>'+k+'<i style="--value:'+val+'%"></i></div>').join('');
  for(let b of $('roster').children){
   let selected=+b.dataset.index===id;
   b.setAttribute('aria-pressed',String(selected));
   if(selected&&scroll)$('roster').scrollTop=b.offsetTop-$('roster').offsetTop-$('roster').clientHeight*.4
  }
- previewCar()
+ previewVehicle()
 }
+$('pickAir').onclick=()=>selectModel(aircraftId);
 function openGarage(){
+ $('panel').scrollTop=0;
  $('turnHint').textContent=mobile?'↔  Вращай пальцем':'↔  Вращай мышью';
  $('roster').innerHTML='';
  for(let m of models){
@@ -6461,6 +6508,12 @@ function openGarage(){
  spinAngle=-.78;selectModel(current.model.id)
 }
 function takeModel(){
+ if(picked===aircraftId){
+  panel('');enableAudio();
+  if(drive)toggleDrive();
+  if(!drive&&!combat.air)toggleFlight();
+  return
+ }
  lowerHands();
  const m=models[picked];
  // A garage selection replaces the last personal vehicle. Keep traffic and all
@@ -6479,7 +6532,7 @@ $('preview').onpointerdown=e=>{
 };
 $('preview').onpointermove=e=>{
  if(grabX===null||menu!=='garage')return;
- spinAngle-=(e.clientX-grabX)*.013;grabX=e.clientX;previewCar()
+ spinAngle-=(e.clientX-grabX)*.013;grabX=e.clientX;previewVehicle()
 };
 $('preview').onlostpointercapture=()=>grabX=null;
 $('take').onclick=takeModel;

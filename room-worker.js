@@ -6128,7 +6128,12 @@ function command(p,c){
   use(p);return
  }
  if(p.combat.respawn||w?.time<0)return;
- if(c==='KeyL'||c==='KeyF'&&combat.air){toggleFlight();storePlayer();p.snap++}
+ if(c==='garageAir'){
+  if(w||combat.air||p.current.damage?.fuse>0&&p.drive)return;
+  if(p.drive)seat(p);
+  if(p.drive)return;
+  toggleFlight();storePlayer();p.snap++
+ }else if(c==='KeyL'||c==='KeyF'&&combat.air){toggleFlight();storePlayer();p.snap++}
  else if(c==='KeyF')seat(p);
  else if(c==='KeyN'&&!w){if(!support.cars.length)caller=p;callSupport()}
  else if(c==='KeyY'&&!w&&!p.drive){

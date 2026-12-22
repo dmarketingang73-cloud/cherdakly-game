@@ -81,7 +81,7 @@ attack=alt=>{queue(alt?'KeyK':'KeyJ');transmit()};
 equip=i=>{const k=(i+gear.length)%gear.length;queue(k===10?'KeyZ':'Digit'+((k+1)%10));transmit()};
 resetGame=()=>queue('Home');
 travel=i=>{queue('travel/'+i);panel('')};
-takeModel=()=>{queue('car/'+picked);panel('')};
+takeModel=()=>{queue(picked===aircraftId?'garageAir':'car/'+picked);panel('');transmit()};
 $('take').onclick=takeModel;
 visitBase=()=>{queue('base');panel('')};
 beginWar=s=>leaderAction('war/'+s.id);
