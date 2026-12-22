@@ -84,7 +84,7 @@ travel=i=>{queue('travel/'+i);panel('')};
 takeModel=()=>{queue(picked===aircraftId?'garageAir':'car/'+picked);panel('');transmit()};
 $('take').onclick=takeModel;
 visitBase=()=>{queue('base');panel('')};
-beginWar=s=>leaderAction(s.business?'shop/'+s.business.num:'war/'+s.id);
+beginWar=s=>leaderAction(s.post?'post/'+s.post.site:s.business?'shop/'+s.business.num:'war/'+s.id);
 treatyAction=(team,state)=>leaderAction('pact/'+(team*3+state));
 investAction=num=>leaderAction('invest/'+num);
 joinRaid=()=>leaderAction('KeyB');
@@ -201,7 +201,7 @@ function updateMates(s){
  for(const [id,o] of net.mates)if(!seen.has(id)){releaseMate(o);o.label.remove();net.mates.delete(id)}
 }
 const lanStructures=[...new Set([...grid.values()].flat().filter(b=>b.kind))];
-function fromMatch(m){return m?{...m,sector:m.shop==null?sectors[m.sector]:businessArena(businesses[m.shop]),units:[]}:null}
+function fromMatch(m){return m?{...m,sector:m.post!=null?siteArena(outposts[m.post],true):m.shop==null?sectors[m.sector]:businessArena(businesses[m.shop]),units:[]}:null}
 socket.onmessage=e=>{
  const s=JSON.parse(e.data),p=s.players.find(o=>o.id===s.id),old=net.self,prev=net.state;
  const change=!old||old.snap!==p.snap;
@@ -212,7 +212,7 @@ socket.onmessage=e=>{
  Object.assign(campaign,{joined:true,team:s.team,skin:p.skin,war:fromMatch(s.war),raid:fromMatch(s.raid),last:s.last});
  if(campaign.war){
   campaign.war.mine=s.mine;campaign.selected=s.war.sector;
-  if(s.war.shop==null&&s.raid?.sector===s.war.sector)campaign.raid=campaign.war
+  if(s.war.post==null&&s.war.shop==null&&s.raid?.sector===s.war.sector)campaign.raid=campaign.war
  }
  else if(!prev||prev.team!==s.team)campaign.selected=crews[s.team].home.id;
  if(prev?.lots!==s.lots)sectors.forEach(o=>o.owner=+s.lots[o.id]);

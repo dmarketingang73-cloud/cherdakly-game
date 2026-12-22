@@ -5,7 +5,7 @@ global.self=global;
 global.setInterval=()=>{};
 const source=fs.readFileSync('room-worker.js','utf8');
 const exportsLine='return {members,connect,disconnect,receive,step,snapshot}';
-const hooks='services,streetsAI,departments,serviceDrive,sendResponse,response,blocked,places,policyData,applyPolicy,changePact,treasury,treaties,opponent,streetStep,businesses,districts,businessArena,finishFight,pointFor,campaign,trafficStep,sectors,createMatch,economyTick,revenue,upgradeBusiness,friendly,streetPriority';
+const hooks='raidColumns,breaches,startRaid,finishRaid,scoreControl,simulateMatch,siteArena,outposts,matchSlots,createVehicle,services,streetsAI,departments,serviceDrive,sendResponse,response,blocked,places,policyData,applyPolicy,changePact,treasury,treaties,opponent,streetStep,businesses,districts,businessArena,finishFight,pointFor,campaign,trafficStep,sectors,createMatch,economyTick,revenue,upgradeBusiness,friendly,streetPriority';
 vm.runInThisContext(source.replace(exportsLine,exportsLine.slice(0,-1)+','+hooks+'}'),{filename:'simulation.js'});
 const r=vm.runInThisContext('simulationRoom'),[host,guest]=r.members;
 const {services,streetsAI,departments,places,businesses,districts,campaign,response}=r;
@@ -45,9 +45,39 @@ for(const d of districts){
  assert.deepEqual([0,1].map(t=>w.units.filter(o=>o.team===t).length),[10,10]);
  assert.equal(w.units.filter(o=>o.player).length,2);
  for(const t of w.units.filter(o=>o.team))r.pointFor(t,true);
+ assert.deepEqual(w.score,[0,0]);
+ w.time=1;
+ for(const t of w.units)Object.assign(t,{x:w.sector.x+45*t.team,z:w.sector.z});
+ for(let i=0;i<40;i++)r.scoreControl(w,1);
  assert.equal(w.done,0);r.step();assert.equal(b.owner,team);
  assert.equal(before,properties())
 }
+console.log('First captures OK');
+for(const b of businesses){
+ const s=r.businessArena(b);
+ assert.equal(r.matchSlots(s).length,20);
+ assert(s.graph.nodes.some(p=>Math.hypot(p.x-s.x,p.z-s.z)<s.radius*.5),'No access to '+b.num)
+}
+console.log('200 capture zones reachable');
+for(const [i,b] of businesses.entries())for(const other of businesses.slice(0,i))
+ assert(Math.hypot(b.x-other.x,b.z-other.z)>130);
+for(const num of [2,44,79,136]){
+ const b=businesses[num],w=r.createMatch(r.businessArena(b),0,1);
+ for(let i=0;i<1100&&w.done===undefined;i++)r.simulateMatch(w,.2);
+ console.log(b.name,w.score,Math.round(w.time));
+ assert(w.score.some(n=>n>0),'NPCs failed to contest '+b.name)
+}
+for(const post of r.outposts){
+ command(host,'post/'+post.site);
+ const w=campaign.war;assert.equal(w.sector.post,post);
+ assert.equal(w.teams[1],post.id);
+ w.time=1;
+ for(const t of w.units)Object.assign(t,{x:w.sector.x+45*t.team,z:w.sector.z});
+ for(let i=0;i<40;i++)r.scoreControl(w,1);
+ r.step();assert.equal(post.owner,team);
+ post.owner=post.id
+}
+console.log('7 outposts captured');
 command(host,'travel/18');r.step();assert.equal(r.snapshot().length,2);
 console.log('Treaties, host permissions and five 10 vs 10 captures passed');
 r.sendResponse();assert.equal(response.mode,'ready');
@@ -70,3 +100,32 @@ const data=JSON.parse(JSON.stringify(r.policyData()));
 b.upgraded=false;b.owner=6;r.treasury.fill(0);r.applyPolicy(data);
 assert.equal(b.owner,team);assert.equal(r.revenue(b),income*1.5);assert.equal(r.treasury[team],funds-5000);
 console.log('Patrol combat, dispatch, return, income, investment and save round trip passed');
+
+// Exercise manual attacks in both directions. Check post ownership separately.
+for(const [id,index] of [[5,0],[2,100]]){
+ command(host,'crew/'+id);command(host,'war/'+index);
+ assert.equal(campaign.war.sector,r.sectors[index]);
+ assert.equal(campaign.war.teams[0],id);
+ assert.equal(campaign.war.units.length,40);
+ r.finishFight(campaign.war,0);
+ assert.equal(r.sectors[index].owner,id)
+}
+console.log('Manual cross-town attacks passed');
+for(const v of r.raidColumns){
+ const hit=v.route.find(p=>r.blocked(p.x,p.z,1.05));
+ assert(!hit,'Blocked in corridor '+JSON.stringify(hit));
+ const initial=v.passes;
+ for(let i=0;i<3800&&v.passes===initial;i++){
+  streetsAI.clock+=.1;
+  const x=v.x,z=v.z;
+  r.serviceDrive(v,.1);
+  assert(Math.hypot(x-v.x,z-v.z)<6,'Vehicle teleported')
+ }
+ assert(v.passes>initial,'Column failed to arrive '+v.crew);
+ const attack=r.breaches.find(b=>b.attacker===v.crew);
+ assert(attack&&!!attack.s.village===v.driveToVillage);
+ r.startRaid();
+ assert.equal(campaign.raid.attacker,v.crew);
+ campaign.raid.done=0;r.finishRaid(campaign.raid)
+}
+console.log('AI corridor and reciprocal territorial raids passed');
