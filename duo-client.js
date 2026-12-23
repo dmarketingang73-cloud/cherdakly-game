@@ -40,6 +40,7 @@ function transmit(){
   fire:!menu&&combat.held,aim:!menu&&combat.alt,aspect:camera.aspect}))
 }
 const sending=setInterval(transmit,32);
+saveMenu.network(hostPlayer,data=>socket.send(JSON.stringify(data)));
 let stopping=false;
 if(!window.duoSocket&&location.hostname==='127.0.0.1'){
  const finish=document.createElement('button');finish.textContent='Остановить сервер';
@@ -208,6 +209,8 @@ socket.onmessage=e=>{
  const battle=prev?.war?.round!==s.war?.round;
  const outfitChanged=!old||prev.team!==s.team||old.skin!==p.skin;
  net.state=s;net.self=p;
+ if(s.archive)saveMenu.reply(s.archive);
+ if(prev&&prev.epoch!==s.epoch){worldFiles.restoreScenery([],s.pits||[]);net.queue.length=0;net.ruins.clear()}
  applyPolicy(s);streetsAI.clock=s.now;[support.ready,support.until]=s.reserve;
  Object.assign(campaign,{joined:true,team:s.team,skin:p.skin,war:fromMatch(s.war),raid:fromMatch(s.raid),last:s.last});
  if(campaign.war){
@@ -221,7 +224,7 @@ socket.onmessage=e=>{
  if(change){
   px=p.x;pz=p.z;view=p.view;pitch=p.pitch;heading=p.angle;
   stopButtons();key.clear();followTime=performance.now()+900;
-  if(battle&&menu)panel('')
+  if(battle&&menu&&menu!=='saves')panel('')
  }
  current=net.cars.get(p.car);drive=p.seat>=0;hero.root.visible=!drive;
  if(change&&drive){current.x=p.x;current.z=p.z;current.angle=current.ta}

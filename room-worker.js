@@ -2670,6 +2670,7 @@ function drawFleet(x,z){
    root.getObjectByName('beaconB').visible=!v.service||!!flash
   }
   seatDriver(v);
+  if(v.savedGlass){for(const name of v.savedGlass)crackGlass(v,name);v.savedGlass=null}
   if(v.patrol){
    const trim=root.getObjectByName('patrol'),gun=trim.getObjectByName('passengerRifle');
    trim.visible=!!v.route&&!v.unloaded&&v.damage?.hp!==0;
@@ -3671,6 +3672,7 @@ function restoreStructure(body){
  for(let i=sinking.length-1;i>=0;i--)if(sinking[i].body===body)sinking.splice(i,1);
  body.strength=body.fullStrength;body.broken=false;body.original=body.fall=null;
  rebuilding.delete(body)
+ worldFiles.forget(body);
 }
 function rebuildStep(dt){
  // In a room the host supplies the set of missing structures.
@@ -3688,6 +3690,7 @@ function rebuildStep(dt){
 }
 function breakStructure(body,p,n,energy){
  if(!body?.kind||body.broken)return false;
+ worldFiles.remember(body,n);
  const house=body.kind==='house';
  if(!Number.isFinite(body.strength))return false;
  if(!body.original){
@@ -4313,6 +4316,7 @@ const initialLots=[
  [7,14,20,21,27,28,43,44,62,65,67,68,69,70,82,84,85,86,93,100]
 ];
 initialLots.forEach((list,id)=>list.forEach(number=>sectors[number-1].owner=id));
+const foundingOwners=sectors.map(s=>s.owner);
 const campaign={team:3,skin:0,selected:crews[3].home.id,joined:false,war:null,last:'',stored:true};
 // Symmetric diplomacy. 0 = enemies, 1 = ceasefire, 2 = alliance.
 const treaties=Array(49).fill(0),treasury=Array(7).fill(0);
@@ -4440,8 +4444,10 @@ function opponent(s,team){
  if(s.business&&s.owner===team&&s.business.area&&!friendly(team,s.business.area.owner))return s.business.area.owner;
  return s.owner===team?crews.filter(g=>!friendly(g.id,team)).sort((a,b)=>s.costs[a.id]-s.costs[b.id])[0]?.id:s.owner
 }
+const foundingPolicy=JSON.parse(JSON.stringify(policyData()));
 const progressKey='cherdakly.territories.v1';
 function saveDistricts(){
+ if(typeof saveMenu!=='undefined')saveMenu.changed();
  try{localStorage.setItem(progressKey,JSON.stringify({...policyData(),owners:sectors.map(s=>s.owner),team:campaign.team,skin:campaign.skin,joined:campaign.joined}))}
  catch{campaign.stored=false}
 }
@@ -6848,7 +6854,340 @@ $('take').onclick=takeModel;
 
 // Server only. One town and one campaign. Swap the player-specific bindings
 // around the existing movement, animation, weapon and hit tests.
-const members=[],initialCombat={...combat},initialGear=gear,homeCar=current;
+'use strict';
+// A versioned, data-only snapshot shared by the standalone game and both room hosts.
+const worldFiles=(()=>{
+ const expanded=typeof policyData==='function';
+ const edition=expanded?'expanded':'classic';
+ const special=expanded?[...services.cars,...raidColumns]:[];
+ const servicePaths=special.map(v=>v.route);
+ function serviceInfo(v,index){
+  const remaining=t=>max(0,(t||0)-streetsAI.clock);
+  // Only the response vehicle can leave its fixed route.
+  const detour=v.mode==='home'?v.route:v.mode==='scene'?v.returnPath:v.mode==='approach'?v.route:null;
+  return {index,mode:v.mode,reverse:v.route[0]===servicePaths[index].at(-1),detour:detour?.map(spot)??null,
+   turn:v.turn||0,stop:remaining(v.stopUntil),recover:remaining(v.recoverAt),unloaded:!!v.unloaded,returning:!!v.returning,
+   visited:v.visited??-1,passes:v.passes||0}
+ }
+ function routeIndex(path){
+  const index=roads.indexOf(path);
+  return index<0&&path?.area?.loops?.length?roads.indexOf(path.area.loops[0]):index
+ }
+ const bodies=[...new Set([...grid.values()].flat().filter(b=>b.kind))];
+ const roads=[...routes,...sectors.flatMap(s=>s.loops)];
+ const changed=new Map();
+ const round=x=>Math.round(x*1000)/1000;
+ const spot=o=>[round(o.x),round(o.z)];
+ const limit=2000000;
+ const initialBody=b=>changed.get(b)?.strength??b.strength;
+ function remember(b,n){
+  if(!Number.isFinite(b.strength))return;
+  if(!changed.has(b)){
+   const pieces=b.pieces.map(({batch,start,end})=>{
+    const {position,color}=batch.geo.attributes;
+    return {start,position,color,xyz:position.array.slice(start,end),rgb:color.array.slice(start,end)}
+   });
+   changed.set(b,{strength:b.strength,pieces,id:bodies.indexOf(b)})
+  }
+  changed.get(b).normal=[round(n.x),round(n.z)]
+ }
+ function scenery(){
+  const damage=[];
+  for(const [b,r] of changed)if(b.broken||b.strength!==r.strength)
+   damage.push([r.id,b.broken?0:b.strength,...r.normal,expanded?rebuilding.get(b)?.time??60:60]);
+  return damage
+ }
+ function clearEffects(){
+  sinking.length=grenades.length=0;shake.amount=0;
+  for(const list of [decals,fragments]){for(const e of list)scene.remove(e.o);list.length=0}
+  plumeStep(999);animateEffects(999)
+ }
+ function restoreScenery(damage,pits){
+  clearEffects();
+  for(const [b,r] of changed){
+   b.broken=false;b.strength=r.strength;b.fall=null;if(expanded)b.original=null;
+   for(const p of r.pieces){
+    p.position.array.set(p.xyz,p.start);p.color.array.set(p.rgb,p.start);
+    p.position.needsUpdate=p.color.needsUpdate=true
+   }
+  }
+  changed.clear();if(expanded)rebuilding.clear();updateCraters(pits);
+  for(const [id,hp,x,z,time] of damage){
+   const b=bodies[id];
+   remember(b,V(x,0,z));b.strength=hp;
+   if(expanded){
+    const original=changed.get(b);
+    b.fullStrength=original.strength;
+    b.original=original.pieces.map(({position:attr,color:col,start,xyz:position,rgb:color})=>({attr,col,start,position,color}));
+    if(!hp)rebuilding.set(b,{time,impact:[b.p[0][0],1,b.p[0][1],x,0,z]})
+   }
+   if(hp>0)continue;
+   b.broken=true;b.fall={t:1,x,z};
+   for(const {position,start,xyz} of changed.get(b).pieces){
+    for(let i=0;i<xyz.length;i+=3){
+     const u=xyz[i],y=xyz[i+1],v=xyz[i+2];
+     position.array[start+i]=u-x*y*.37;
+     position.array[start+i+1]=-.16+sin(u*19+v*13)*.24;
+     position.array[start+i+2]=v-z*y*.37
+    }
+    position.needsUpdate=true
+   }
+  }
+ }
+ function vehicle(v){
+  const index=special.indexOf(v),service=index>=0?serviceInfo(v,index):null;
+  const d=v.damage;
+  return {service,model:v.model.id,pos:spot(v),yaw:v.yaw,speed:round(v.speed||0),steer:v.steer||0,
+   path:service?-1:routeIndex(v.route),at:round(v.distance||0),cruise:v.cruise||0,patrol:!service&&v.patrol&&!v.backup?v.crew:-1,
+   resume:v.resume?[routeIndex(v.resume.route),v.resume.model.id]:null,
+   occupants:[v.driverHP??100,v.passengerHP??100],retired:!!(v.retired||v.backup),
+   damage:d?{hp:d.hp,flat:d.flat,glass:v.savedGlass||[...d.glass],fuse:d.fuse||0,exploded:!!d.exploded}:null}
+ }
+ function player(p){
+  const c=p.combat;
+  return {pos:spot(p),car:fleet.indexOf(p.current),seat:p.drive?p.seat:-1,skin:p.skin,view:p.view,pitch:p.pitch,
+   heading:p.heading,near:!!p.nearCam,hp:c.hp,quiet:c.quiet,respawn:c.respawn||0,slot:c.slot,air:c.air?[c.air.h,c.air.vx,c.air.vz,c.air.vy,!!c.air.rise]:null,ammo:p.gear.slice(2).map(m=>[m.rounds,m.stock??0]),
+   mine:p.mine||0,unit:campaign.war?campaign.war.units.indexOf(p.unit):-1}
+ }
+ function match(w){
+  if(!w)return null;
+  return {sector:w.sector.id,post:w.sector.post?.site??-1,shop:w.sector.business?.num??-1,hold:w.hold||[0,0],control:w.control||[0,0],teams:[...w.teams],score:[...w.score],time:w.time,mine:w.mine,automatic:w.automatic,
+   units:w.units.map(o=>[o.team,o.spawn.i,...spot(o),o.hp,o.dead||0,o.immune||0,o.angle,o.cool||0,o.roof?roofSites.indexOf(o.roof):-1])}
+ }
+ function capture(players){
+  const {joined,team,skin,war,raid,selected}=campaign;
+  const local={x:px,z:pz,current,drive,seat:0,skin,view,pitch,heading,nearCam,combat,gear,unit:war?.hero,mine:war?.mine};
+  return {game:'cherdakly',version:1,edition,policy:expanded?{...policyData(),funds:[...treasury],timers:[nextPay,nextTreaty,alertUntil].map(x=>max(0,x-streetsAI.clock))}:null,mode:players?'room':'solo',date:Date.now(),owners:sectors.map(s=>s.owner),team,joined,selected,
+   people:(players||[local]).map(player),cars:fleet.map(vehicle),damage:scenery(),pits:craters.map(spot),
+   war:match(war),raid:raid===war?null:match(raid),raidDelay:streetsAI.raidDelay||0,
+   waypoint:!players&&goal?[...goal]:null,ready:max(0,support.ready-streetsAI.clock),
+   friends:posse.members.filter(o=>!o.dead).map(o=>[o.number,...spot(o),o.hp,!!o.ride])}
+ }
+ function check(ok){if(!ok)throw Error('Файл неполный или повреждён. Текущая игра сохранена без изменений.')}
+ const num=(n,a=-100000,b=100000)=>check(Number.isFinite(n)&&n>=a&&n<=b);
+ const int=(n,a,b)=>{num(n,a,b);check(Number.isInteger(n))};
+ const flag=n=>check(typeof n==='boolean');
+ const array=(xs,a,b=a)=>check(Array.isArray(xs)&&xs.length>=a&&xs.length<=b);
+ function pos(v){array(v,2);num(v[0],-12000,12000);num(v[1],-12000,12000)}
+ function validate(data,mode){
+  if(data?.game!=='cherdakly'||data.version!==1)throw Error('Нужен файл сохранения «Чердаклы» версии 1.');
+  if(data.edition!==edition)throw Error('Файл из другой версии игры. Открой его в '+(expanded?'классической':'полной')+' версии.');
+  if(expanded){
+   const b=data.policy;
+   check(b&&['posts','improved','shops','relations'].every(k=>typeof b[k]==='string'));
+   check(/^[0-6-]{7}$/.test(b.posts)&&/^[01]{200}$/.test(b.improved)&&/^[0-6]{200}$/.test(b.shops)&&/^[0-2]{49}$/.test(b.relations));
+   array(b.funds,7);b.funds.forEach(n=>int(n,0,Number.MAX_SAFE_INTEGER));
+   array(b.timers,3);b.timers.forEach(n=>num(n,0,1e7))
+  }
+  if(data.mode!==mode)throw Error(mode==='solo'?'Это мир для совместной игры. Загрузите его в комнате ведущего.':'Это одиночная игра. Откройте файл в одиночном режиме.');
+  int(data.date,0,8640000000000000);array(data.owners,sectors.length);
+  const crew=id=>int(id,0,crews.length-1);
+  data.owners.forEach((v,i)=>{crew(v);check(expanded||sameRegion(sectors[i],v))});
+  crew(data.team);flag(data.joined);int(data.selected,0,sectors.length-1);
+  num(data.raidDelay,-5,1000);num(data.ready,0,10000);
+  if(data.waypoint!==null)pos(data.waypoint);
+  array(data.damage,0,bodies.length);const seen=new Set();
+  for(const row of data.damage){
+   array(row,5);const [id,hp,x,z,time]=row;num(time,0,61);int(id,0,bodies.length-1);
+   const full=initialBody(bodies[id]);check(Number.isFinite(full)&&!seen.has(id));seen.add(id);
+   num(hp,0,full);num(x,-1,1);num(z,-1,1)
+  }
+  array(data.pits,0,maxCraters);data.pits.forEach(pos);
+  array(data.cars,1,1000);
+  const existing=new Set();
+  for(const v of data.cars){
+   if(v.service!==null){
+    const t=v.service;
+    int(t.index,0,special.length-1);check(!existing.has(t.index));existing.add(t.index);
+    const car=special[t.index];
+    check(v.path===-1&&v.resume===null&&v.patrol===-1&&v.model===car.model.id);
+    check(car===response?['ready','out','scene','home','approach'].includes(t.mode):t.mode===car.mode);
+    for(const n of [t.unloaded,t.returning,t.reverse])flag(n);
+    for(const n of [t.turn,t.stop,t.recover,t.passes])num(n,0,1e8);
+    int(t.visited,-1,sectors.length-1);
+    if(['home','scene','approach'].includes(t.mode)){
+     array(t.detour,2,30000);t.detour.forEach(pos)
+    }else check(t.detour===null)
+   }
+   if(expanded&&v.model>=100)int(v.model,100,99+serviceModels.length);else int(v.model,0,models.length-1);pos(v.pos);num(v.yaw);num(v.steer,-2,2);num(v.speed,-200,200);
+   int(v.path,-1,roads.length-1);num(v.at,0,100000);num(v.cruise,0,100);int(v.patrol,-1,crews.length-1);
+   if(v.path>=0)check(!!roads[v.path].loop===(v.patrol>=0));
+   if(v.resume!==null){array(v.resume,2);int(v.resume[0],0,roads.length-1);int(v.resume[1],0,models.length-1);check(!!roads[v.resume[0]].loop===(v.patrol>=0))}
+   array(v.occupants,2);for(const n of v.occupants)num(n,0,100);
+   flag(v.retired);const d=v.damage;
+   if(d!==null){
+    num(d.hp,0,100);int(d.flat,0,15);flag(d.exploded);num(d.fuse,0,6);array(d.glass,0,32);
+    check(d.glass.every(s=>typeof s==='string'&&s.length<40))
+   }
+  }
+  check(existing.size===special.length&&data.cars[0].service===null);
+  array(data.people,1,mode==='room'?4:1);
+  const seats=new Set(),units=new Set();
+  for(const p of data.people){
+   pos(p.pos);int(p.car,0,data.cars.length-1);int(p.seat,-1,3);int(p.skin,0,4);num(p.view);num(p.heading);num(p.pitch,-1,1.5);
+   flag(p.near);num(p.hp,0,100);num(p.quiet,0,1e9);num(p.respawn,0,4);int(p.slot,0,gear.length-1);int(p.mine,0,1e7);check(data.cars[p.car].service===null);
+   if(p.air!==null){
+    check(expanded&&!data.war&&p.seat<0);array(p.air,5);num(p.air[0],0,145);flag(p.air[4]);
+    for(let i=1;i<4;i++)num(p.air[i],-60,60)
+   }
+   array(p.ammo,gear.length-2);p.ammo.forEach((row,i)=>{array(row,2);int(row[0],0,gear[i+2].capacity);int(row[1],0,gear[i+2].reserve??0)});
+   if(p.seat>=0){
+    const seat=p.car+'-'+p.seat;check(!data.war&&!seats.has(seat)&&data.cars[p.car].path===-1);seats.add(seat)
+   }
+   if(data.war){int(p.unit,0,data.war.units.length-1);check(!units.has(p.unit));units.add(p.unit)}else check(p.unit===-1)
+  }
+  for(const p of data.people)if(p.seat>0)check(seats.has(p.car+'-0'));
+  array(data.friends,0,3);
+  for(const row of data.friends){array(row,5);int(row[0],0,4);pos(row.slice(1,3));num(row[3],0,100);flag(row[4])}
+  for(const w of [data.war,data.raid])if(w!==null){
+   int(w.sector,0,sectors.length-1);array(w.teams,2);array(w.score,2);flag(w.automatic);num(w.time,-4,1e7);int(w.mine,0,1e7);
+   int(w.shop,-1,expanded?businesses.length-1:-1);int(w.post,-1,expanded?outposts.length-1:-1);
+   check(w.shop<0||w.post<0);const objective=w.shop>=0||w.post>=0;
+   array(w.hold,2);array(w.control,2);w.hold.forEach(n=>num(n,0,4));w.control.forEach(n=>int(n,0,20));
+   
+   for(const t of w.teams){if(expanded)int(t,0,w.post>=0?factions.length-1:crews.length-1);else{crew(t);check(sameRegion(sectors[w.sector],t))}}
+   check(w.teams[0]!==w.teams[1]&&(w!==data.war||w.teams[0]===data.team));
+   for(const n of w.score)int(n,0,19);
+   array(w.units,objective?20:40);const slots=new Set();
+   w.units.forEach((row,k)=>{
+    array(row,10);const [t,i,x,z,hp,dead,immune,angle,cool,roof]=row;
+    int(t,0,1);int(i,0,objective?9:19);check(!slots.has(t*20+i));slots.add(t*20+i);
+    pos([x,z]);num(hp,0,100);num(dead,0,12);num(immune,0,10);num(angle);num(cool,-1e7,100);
+    int(roof,-1,roofSites.length-1);if(roof>=0)check(!objective&&roofSites[roof].sector===sectors[w.sector]);
+    if(w===data.war&&units.has(k))check(t===0&&roof===-1)
+   })
+  }
+  return data
+ }
+ function restoreCar(v){
+  const [x,z]=v.pos,t=v.service;
+  let car;
+  if(t){
+   car=special[t.index];
+   const leg=t.detour?.map(([x,z])=>({x,z})),road=servicePaths[t.index];
+   const path=['home','approach'].includes(t.mode)?leg:t.reverse?reversePath(road):road;
+   Object.assign(car,{x,z,yaw:v.yaw,id:fleet.length,route:path,distance:min(v.at,path.length-2),
+    mode:t.mode,turn:t.turn,returnPath:t.mode==='scene'?leg:null,returning:t.returning,
+    visited:t.visited<0?null:t.visited,passes:t.passes,wait:0,target:null,rejoin:null,savedGlass:null});
+   fleet.push(car);
+   for(const [i,o] of car.officers.entries()){resetBeat(o);o.motion=null;o.hp=v.occupants[i]}
+   boardService(car);
+   if(t.unloaded)deployService(car);
+   car.stopUntil=streetsAI.clock+t.stop;car.recoverAt=t.recover?streetsAI.clock+t.recover:null
+  }else{
+   const path=roads[v.path]||null;
+   car=createVehicle(v.model>=100?serviceModels[v.model-100]:models[v.model],{x,z,yaw:v.yaw},path,path?min(v.at,path.length-2):0)
+  }
+  Object.assign(car,{steer:v.steer,speed:v.speed,cruise:v.cruise,previousDistance:car.distance,driverHP:v.occupants[0],passengerHP:v.occupants[1],retired:v.retired});
+  if(v.patrol>=0){
+   Object.assign(car,{patrol:true,crew:v.patrol,shotAt:0,sortie:car.route&&car.route.area.owner!==v.patrol?streetsAI.clock+90:0});
+   streetsAI.cars.push(car)
+  }
+  if(v.resume)car.resume={route:roads[v.resume[0]],model:models[v.resume[1]]};
+  if(v.damage){
+   const {hp,flat,glass,fuse,exploded}=v.damage;
+   Object.assign(integrity(car),{hp,flat,fuse,exploded,ash:0});
+   if(glass.length)car.savedGlass=[...glass]
+  }
+  return car
+ }
+ function restoreMatch(saved,players){
+  if(!saved)return null;
+  const sector=saved.post>=0?siteArena(outposts[saved.post],true):saved.shop>=0?businessArena(businesses[saved.shop]):sectors[saved.sector],{nodes}=battlefield(sector);
+  const w={sector,hold:[...saved.hold],control:[...saved.control],teams:[...saved.teams],score:[...saved.score],time:saved.time,mine:saved.mine,units:[],sound:0,automatic:saved.automatic,attacker:saved.automatic?saved.teams.find(t=>t!==sector.owner):null};
+  for(const [k,row] of saved.units.entries()){
+   const [team,i,x,z,hp,dead,immune,angle,cool,roof]=row;
+   const node=closestNode(nodes,x,z),member=players?.findIndex(p=>p.unit===k)??-1;
+   const o={match:w,team,spawn:{team,i,node,x,z},player:member>=0,fighter:true,phase:i*4,age:1,think:0,node,trail:[node],replan:1,stuck:0,scout:w.time+3,
+    hp,dead,immune,angle,cool,x,z,counted:!!dead,hurt:0,target:null};
+   w.units.push(o);
+   if(!o.player){
+    setRole(o);
+    if(o.roof)o.roof.taken=null;
+    o.roof=roofSites[roof]||null;o.height=o.roof?.y||0;o.x=x;o.z=z;
+    if(o.roof){o.roof.taken=o;o.gun=o.primary=5}
+    else if(o.primary===5)o.gun=o.primary=3
+   }
+  }
+  return w
+ }
+ function restorePlayer(p,s){
+  const unit=campaign.war?.units[s.unit]||null;
+  Object.assign(p,{x:s.pos[0],z:s.pos[1],current:fleet[s.car],seat:s.seat,drive:s.seat>=0,skin:s.skin,view:s.view,heading:s.heading,pitch:s.pitch,
+   nearCam:s.near,steps:0,mine:s.mine,unit});
+  Object.assign(p.combat,{hp:s.hp,quiet:s.quiet,respawn:s.respawn,slot:s.slot,y:0,vy:0,cool:0,reload:0,attack:null,alt:false,held:false,shot:false,aim:0,guard:0,hit:0,hurt:0,kick:0,show:0});
+  if(expanded){
+   const a=s.air;
+   p.combat.air=a?{h:a[0],vx:a[1],vz:a[2],vy:a[3],rise:a[4]}:null
+  }
+  s.ammo.forEach(([rounds,stock],i)=>Object.assign(p.gear[i+2],{rounds,stock}));
+  p.key.clear();
+  if(unit){
+   if(coop)unit.member=p;
+   else{campaign.war.hero=unit;unit.actor=hero}
+  }
+ }
+ function restore(data,players){
+  validate(data,players?'room':'solo');
+  if(players&&data.people.length!==players.length)throw Error('Для этого мира в комнате нужно игроков — '+data.people.length);
+  for(const w of new Set([campaign.war,campaign.raid]))if(w){
+   releaseRoofs(w);for(const o of w.units)releaseFighter(o)
+  }
+  campaign.war=campaign.raid=null;
+  endSupport();dismissSquad();lowerHands();
+  const ai=streetsAI;
+  for(const o of ai.foot){
+   releaseFighter(o);if(o.roof)o.roof.guard=null;if(o.beat){o.motion=null;resetBeat(o)}
+  }
+  ai.foot=ai.foot.filter(o=>!o.temporary);
+  ai.active=[];ai.cars=[];ai.contacts=[];ai.fights.clear();ai.step=0;ai.raidDelay=data.raidDelay;ai.remainder=0;ai.notice='';
+  ai.driveBy=ai.clock+14;nearbyPeople.length=0;
+  restoreScenery(data.damage,data.pits);
+  data.owners.forEach((v,i)=>sectors[i].owner=v);
+  Object.assign(campaign,{team:data.team,skin:data.people[0].skin,selected:data.selected,joined:data.joined,last:''});
+  if(expanded){
+   applyPolicy(data.policy);[nextPay,nextTreaty,alertUntil]=data.policy.timers.map(t=>t+ai.clock);breaches.length=0
+  }
+  refreshPosts();
+  for(const v of fleet)repair(v);
+  fleet.length=0;data.cars.forEach(restoreCar);
+  campaign.war=restoreMatch(data.war,data.people);
+  campaign.raid=campaign.war?.automatic?campaign.war:restoreMatch(data.raid);
+  for(const o of ai.foot){if(!o.beat){o.motion=null;o.ride=null;duty(o,o.guard)}}
+  support.ready=ai.clock+data.ready;support.status='';
+  if(players){
+   players.forEach((p,i)=>{
+    restorePlayer(p,data.people[i]);p.snap++;p.commands=[];p.input=null;p.safe=ai.clock+3;p.sounds.clear()
+   });
+   return
+  }
+  const p={combat,gear,key};restorePlayer(p,data.people[0]);
+  ({current,drive,view,heading,pitch,nearCam,x:px,z:pz,steps}=p);
+  ({x:cx,z:cz,yaw,speed,steer}=current);goal=data.waypoint&&[...data.waypoint];followTime=performance.now()+900;
+  hero.root.rotation.set(0,-heading,0);hero.root.position.set(px,.065,pz);hero.root.visible=!drive;hero.shadow.visible=true;
+  posse.grace=ai.clock+3;posse.hint='';
+  for(const [number,x,z,hp,riding] of data.friends){
+   const o=ai.foot.find(t=>t.crew===campaign.team&&t.number===number);
+   if(o&&!o.escort){Object.assign(o,{escort:true,x,z,hp,ride:riding&&drive?current:null,boarding:0,wait:0});posse.members.push(o)}
+  }
+  dress();tips();boardScore();raidNotice();squadStatus();supportHUD();saveDistricts()
+ }
+ const fresh=capture();
+ Object.assign(fresh,{team:3,joined:false,selected:crews[3].home.id,owners:foundingOwners});
+ if(expanded)fresh.policy={...foundingPolicy,timers:[60,95,0]};
+ fresh.people[0].skin=0;
+ function empty(players){
+  const data=JSON.parse(JSON.stringify(fresh));data.date=Date.now();
+  if(players){
+   data.mode='room';data.joined=true;data.people=players.map((p,i)=>({...fresh.people[0],skin:i,pos:[-47.8-i*1.6,9.6]}))
+  }
+  return data
+ }
+ return {edition,forget:b=>changed.delete(b),capture,validate,restore,remember,restoreScenery,scenery,empty,limit}
+})();
+
+let homeCar=current,epoch=0,saveElapsed=0,saveDue=false;
+const members=[],initialCombat={...combat},initialGear=gear;
 const who=v=>members.filter(p=>p.drive&&p.current===v);
 const locationOf=p=>p.drive?p.current:p;
 const dist2=(a,b)=>(a.x-b.x)**2+(a.z-b.z)**2;
@@ -6996,6 +7335,7 @@ function startFight(s){
  announce('Все в бою · '+siteName(s))
 }
 function finishFight(w,win){
+ saveDue=true;
  for(const p of members){
   restoreBot(p);use(p);combat.respawn=0;lowerHands();refill();p.snap++
  }
@@ -7028,8 +7368,24 @@ function disconnect(p){
  announce('Игрок '+p.id+' отключился · Ведущий '+members[0]?.id)
 }
 
+saveDistricts=()=>{saveDue=true};
 const allowed=/^(Key[WASDJKNHQRXBC]|Digit[0-9]|KeyZ|ShiftLeft|ShiftRight|Space)$/;
 function receive(p,data){
+ if(data?.archive){
+  if(p!==members[0]||p.archive||!Number.isSafeInteger(data.id))return;
+  try{
+   if(data.archive==='restore'||data.archive==='new'){
+    const saved=data.archive==='new'?worldFiles.empty(members):data.file;
+    worldFiles.restore(saved,members);
+    lines.length=trails.length=blasts.length=0;
+    homeCar=fleet[0];use(p);round++;epoch++;saveElapsed=0;saveDue=false;
+    announce(data.archive==='new'?'Новая игра':'Ведущий загрузил сохранение')
+   }else if(data.archive!=='capture')return;
+   p.archive={id:data.id,file:worldFiles.capture(members)}
+  }catch(err){p.archive={id:data.id,error:err.message}}
+  return
+ }
+
  if(!data||!Array.isArray(data.k)||!Array.isArray(data.a)||!Number.isFinite(data.v)||!Number.isFinite(data.p))return;
  p.input={k:data.k.slice(0,18).filter(c=>typeof c==='string'&&allowed.test(c)),v:norm(data.v),pitch:clamp(data.p,-.7,1.06),
   aim:!!data.aim,fire:!!data.fire,snap:data.snap,near:!!data.near,aspect:clamp(Number(data.aspect)||1,.3,5)};
@@ -7120,6 +7476,7 @@ function stepPlayer(p,dt){
 }
 function step(dt=.05){
  if(!members.length)return;
+ saveElapsed+=dt;
  for(const p of members)stepPlayer(p,dt);
  use(members[0]);
  traffic(dt);storePlayer();
@@ -7158,13 +7515,18 @@ function snapshot(){
  for(const o of residents)if(o.actor)addPerson(o,0);
  for(const o of streetsAI.active)addPerson(o,1);
  for(const o of (w||raid)?.units||[])addPerson(o,2);
- const state={...policyData(),players,cars,people,team:campaign.team,war:matchData(w),raid:matchData(raid),lots:sectors.map(s=>s.owner).join(''),
+ const state={epoch,...policyData(),players,cars,people,team:campaign.team,war:matchData(w),raid:matchData(raid),lots:sectors.map(s=>s.owner).join(''),
   last:campaign.last,now:q(streetsAI.clock),reserve:[support.ready,support.until,support.cars.flatMap(v=>v.team).filter(o=>!o.dead).length],
   blasts:blasts.splice(0),trails:trails.splice(0),pits:craters.map(c=>[c.x,c.z]),lines:lines.splice(0),ruins:[...rebuilding].map(([body,job])=>[buildingIds.get(body),...job.impact])};
+ if(members.length&&!members[0].archive&&(saveDue||saveElapsed>=30)){
+  members[0].archive={id:0,file:worldFiles.capture(members)};saveDue=false;saveElapsed=0
+ }
+
  return members.map(p=>{
   const c=p.combat;
   const view={...state,id:p.id,auto:nearestFor(p),mine:p.mine,note:p.note,sounds:[...p.sounds],ammo:p.gear.slice(2).map(m=>m.rounds),
    status:{reload:q(c.reload),aim:q(c.aim),kick:q(c.kick),hit:q(c.hit),hurt:q(c.hurt),show:q(c.show),guard:q(c.guard),attack:c.attack,hand:c.hand}};
+  if(p.archive){view.archive=p.archive;p.archive=null}
   p.sounds.clear();p.note=null;
   return view
  })
